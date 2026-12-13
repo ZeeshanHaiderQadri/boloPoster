@@ -608,7 +608,19 @@ export async function discoverTelegramChats(token: string): Promise<DiscoveredCh
   const known = discoveredChats.get(clean)
   if (known?.length) return known
 
-  const data = await readJson(`https://api.telegram.org/bot${clean}/getUpdates?limit=100`)
+  let data: any
+  try {
+    data = await readJson(`https://api.telegram.org/bot${clean}/getUpdates?limit=100`)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ''
+    if (message.includes('Conflict')) {
+      throw new PublishError(
+        'Another program is reading this bot right now. Stop it, or use a bot that is not in use.',
+        'publish_failed',
+      )
+    }
+    throw error
+  }
   const updates = Array.isArray(data?.result) ? data.result : []
 
   const chats = new Map<string, DiscoveredChat>()

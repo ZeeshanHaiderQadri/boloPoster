@@ -57,6 +57,14 @@ interface QuickField {
   hint?: string
 }
 
+interface ConnectorDraft {
+  clientId: string
+  clientSecret: string
+  values: Record<string, string>
+}
+
+const EMPTY_DRAFT: ConnectorDraft = { clientId: '', clientSecret: '', values: {} }
+
 interface QuickConnector {
   platform: string
   name: string
@@ -102,9 +110,7 @@ export default function ConnectionsPage() {
   const [disconnectTarget, setDisconnectTarget] = useState<ConnectedAccount | null>(null)
   const [disconnecting, setDisconnecting] = useState(false)
 
-  const [clientId, setClientId] = useState('')
-  const [clientSecret, setClientSecret] = useState('')
-  const [quickValues, setQuickValues] = useState<Record<string, string>>({})
+  const [drafts, setDrafts] = useState<Record<string, ConnectorDraft>>({})
   const [setupError, setSetupError] = useState('')
   const [saving, setSaving] = useState(false)
   const [discoveredChats, setDiscoveredChats] = useState<{ id: string; name: string; username?: string; type: string }[]>([])
@@ -230,11 +236,25 @@ export default function ConnectionsPage() {
 
   function openSetup(platform: PlatformDefinition) {
     setSetupPlatform(platform)
-    setClientId('')
-    setClientSecret('')
-    setQuickValues({})
     setSetupError('')
-    setDiscoveredChats([])
+    // What was typed stays. A stray click outside the dialog must not throw
+    // a token away.
+  }
+
+  function updateDraft(patch: Partial<ConnectorDraft>) {
+    if (!setupPlatform) return
+    setDrafts((current) => {
+      const existing = current[setupPlatform.id] ?? EMPTY_DRAFT
+      return { ...current, [setupPlatform.id]: { ...existing, ...patch } }
+    })
+  }
+
+  function updateDraftValue(key: string, value: string) {
+    if (!setupPlatform) return
+    setDrafts((current) => {
+      const existing = current[setupPlatform.id] ?? EMPTY_DRAFT
+      return { ...current, [setupPlatform.id]: { ...existing, values: { ...existing.values, [key]: value } } }
+    })
   }
 
   async function enableProvider() {
@@ -246,8 +266,8 @@ export default function ConnectionsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           provider: setupPlatform.id,
-          clientId: clientId.trim(),
-          clientSecret: clientSecret.trim(),
+          clientId: draft.clientId.trim(),
+          clientSecret: draft.clientSecret.trim(),
         }),
       })
       if (!response.ok) throw new Error(await readError(response))
@@ -266,7 +286,7 @@ export default function ConnectionsPage() {
   /** Asks the platform which chats the account can already reach. */
   async function discoverChats() {
     if (!setupPlatform) return
-    const token = quickValues[connectorOf(setupPlatform.id)?.fields.find((field) => field.type === 'password')?.key ?? 'token'] ?? ''
+    const token = draft.values[connectorOf(setupPlatform.id)?.fields.find((field) => field.type === 'password')?.key ?? 'token'] ?? ''
     if (!token.trim()) {
       setSetupError('Fill in the credential first, then look for the chats.')
       return
@@ -302,7 +322,7 @@ export default function ConnectionsPage() {
       const response = await fetch('/api/connections', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ platform: setupPlatform.id, values: quickValues }),
+        body: JSON.stringify({ platform: setupPlatform.id, values: draft.values }),
       })
       if (!response.ok) throw new Error(await readError(response))
       const data = await response.json()
@@ -312,6 +332,11 @@ export default function ConnectionsPage() {
           ? `${setupPlatform.name} connected. ${count} targets are ready to post to.`
           : `${setupPlatform.name} connected.`,
       )
+      setDrafts((current) => {
+        const next = { ...current }
+        delete next[setupPlatform.id]
+        return next
+      })
       setSetupPlatform(null)
       await load()
     } catch (connectError) {
@@ -361,6 +386,7 @@ export default function ConnectionsPage() {
     }
   }
 
+  const draft = setupPlatform ? drafts[setupPlatform.id] ?? EMPTY_DRAFT : EMPTY_DRAFT
   const setupState = setupPlatform ? stateOf(setupPlatform) : null
   const setupProvider = setupPlatform ? providerOf(setupPlatform.id) : undefined
   const setupConnector = setupPlatform ? connectorOf(setupPlatform.id) : undefined
@@ -550,8 +576,8 @@ export default function ConnectionsPage() {
                       <label className="text-[11px] font-medium uppercase tracking-wider text-white/35">{field.label}</label>
                       <input
                         type={field.type === 'password' ? 'password' : 'text'}
-                        value={quickValues[field.key] ?? ''}
-                        onChange={(event) => setQuickValues((current) => ({ ...current, [field.key]: event.target.value }))}
+                        value={draft.values[field.key] ?? ''}
+                        onChange={(event) => updateDraftValue(field.key, event.target.value)}
                         placeholder={field.placeholder}
                         className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 p-3 text-[13px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]"
                       />
@@ -578,10 +604,10 @@ export default function ConnectionsPage() {
                           <button
                             key={chat.id}
                             type="button"
-                            onClick={() => setQuickValues((current) => ({ ...current, chatId: chat.id }))}
+                            onClick={() => updateDraftValue('chatId', chat.id)}
                             className={clsx(
                               'flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left text-[12px] transition-colors',
-                              quickValues.chatId === chat.id ? 'border-[#00d4aa]/50 bg-[#00d4aa]/10' : 'border-white/10 bg-black/20 hover:border-white/20',
+                              draft.values.chatId === chat.id ? 'border-[#00d4aa]/50 bg-[#00d4aa]/10' : 'border-white/10 bg-black/20 hover:border-white/20',
                             )}
                           >
                             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/5 text-[10px] font-bold text-white/70">
@@ -597,8 +623,9 @@ export default function ConnectionsPage() {
                 )}
 
                 <p className="text-[11px] leading-5 text-white/35">
-                  The credential is checked with {setupConnector.name} before it is stored, and it never leaves this
-                  device.
+                  This is <strong className="font-medium text-white/55">your own credential</strong>. It is checked
+                  with {setupConnector.name} and then stored in the database of this workspace. It never leaves this
+                  device, and Bolo Poster never posts with an account of its own.
                 </p>
               </>
             )}
@@ -621,8 +648,8 @@ export default function ConnectionsPage() {
                   <label className="text-[11px] font-medium uppercase tracking-wider text-white/35">Client id</label>
                   <input
                     type="text"
-                    value={clientId}
-                    onChange={(event) => setClientId(event.target.value)}
+                    value={draft.clientId}
+                    onChange={(event) => updateDraft({ clientId: event.target.value })}
                     placeholder="the client id of your app"
                     className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 p-3 font-mono text-[12px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]"
                   />
@@ -631,8 +658,8 @@ export default function ConnectionsPage() {
                   <label className="text-[11px] font-medium uppercase tracking-wider text-white/35">Client secret</label>
                   <input
                     type="password"
-                    value={clientSecret}
-                    onChange={(event) => setClientSecret(event.target.value)}
+                    value={draft.clientSecret}
+                    onChange={(event) => updateDraft({ clientSecret: event.target.value })}
                     placeholder="the client secret of your app"
                     className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 p-3 font-mono text-[12px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]"
                   />
@@ -685,7 +712,7 @@ export default function ConnectionsPage() {
                   <button
                     type="button"
                     onClick={() => void enableProvider()}
-                    disabled={saving || !clientId.trim() || !clientSecret.trim()}
+                    disabled={saving || !draft.clientId.trim() || !draft.clientSecret.trim()}
                     className="inline-flex items-center gap-2 rounded-lg bg-[#00d4aa] px-4 py-2 text-[13px] font-semibold text-[#06231d] hover:bg-[#5ee7c6] disabled:opacity-40"
                   >
                     {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
