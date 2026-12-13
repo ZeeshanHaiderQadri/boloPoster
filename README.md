@@ -83,6 +83,52 @@ The catalog of platforms the dashboard renders lives in
 `lib/oauth/providers.ts`. Platforms without an adapter are listed for
 planning purposes and cannot be connected yet.
 
+## Publishing
+
+A connected account can publish. Write a post in **Content Calendar**, pick the
+accounts to send it to, then publish it right away or schedule it.
+
+A post is a master record that fans out into one delivery per account, so the
+same content can go to several platforms and each delivery keeps its own
+result, permalink and error message.
+
+| Platform | Text | Media | Notes |
+|----------|------|-------|-------|
+| X / Twitter | yes | — | Media needs the legacy upload endpoint, so this connector is text only |
+| Instagram | — | image or video | The account must be a professional account linked to a Page, and the media has to be a public URL |
+| Facebook | yes | image or video | Posts go to the Page, with a public media URL |
+| Threads | yes | image or video | Two step container and publish, with the container polled for video |
+| TikTok | — | video | Direct post from a public video URL, with the publish status polled |
+| YouTube | title and description | video | The file is uploaded from the local library |
+| LinkedIn | yes | — | Published as the member, text only |
+| Pinterest | title and description | image | The first board of the account is used |
+| Reddit | yes | — | Posted as a self post to the profile |
+
+Media rules differ per provider: X and YouTube accept the bytes of a file in
+the local library, while the other providers fetch the media themselves and
+therefore need a publicly reachable URL. A delivery that cannot be satisfied
+fails with that reason instead of failing silently.
+
+### Scheduled posts
+
+Scheduled posts are published by the worker:
+
+```bash
+npm run worker
+```
+
+It polls for schedules that are due and claims each one, so two workers never
+publish the same post twice.
+
+### Scripts
+
+- `npm run dev` - Start the dashboard
+- `npm run build` / `npm run start` - Production build and server
+- `npm run worker` - Publish scheduled posts
+- `npm run typecheck` - TypeScript check
+- `npm test` - Test suite
+- `npx prisma migrate dev` - Apply database migrations
+
 ## Development
 
 ### Prerequisites

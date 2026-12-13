@@ -163,8 +163,8 @@ export default function DashboardPage() {
                     <span>♥ {p.likes}</span><span>💬 {p.comments}</span><span>↗ {p.shares}</span>
                   </div>
                   <div className="flex gap-2 mt-6">
-                    <button className="flex-1 px-4 py-2.5 rounded-lg bg-[#00d4aa] text-white text-[13px] font-semibold">Publish Now</button>
-                    <button className="flex-1 px-4 py-2.5 rounded-lg bg-white/8 border border-white/10 text-white text-[13px] font-semibold">Reschedule</button>
+                    <button onClick={() => window.location.assign('/calendar?compose=1')} className="flex-1 px-4 py-2.5 rounded-lg bg-[#00d4aa] text-white text-[13px] font-semibold">Publish Now</button>
+                    <button onClick={() => window.location.assign('/calendar?compose=1')} className="flex-1 px-4 py-2.5 rounded-lg bg-white/8 border border-white/10 text-white text-[13px] font-semibold">Reschedule</button>
                   </div>
                 </div>
               ) : null))}
