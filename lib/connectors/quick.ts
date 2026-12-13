@@ -656,8 +656,19 @@ export async function discoverTelegramChats(token: string): Promise<DiscoveredCh
       numericId: id,
       name: chat.title || chat.first_name || chat.username || id,
       username: chat.username ? `@${chat.username}` : undefined,
-      type: chat.type ?? 'unknown',
+      type: chat.type,
     })
+  }
+
+  // Some updates do not say what kind of chat it is. Telegram knows, so ask.
+  for (const chat of chats.values()) {
+    if (chat.type) continue
+    try {
+      const detail = await readJson(`https://api.telegram.org/bot${clean}/getChat?chat_id=${encodeURIComponent(chat.numericId)}`)
+      if (detail?.ok && detail.result?.type) chat.type = detail.result.type
+    } catch {
+      chat.type = 'unknown'
+    }
   }
   const result = Array.from(chats.values())
   if (result.length) discoveredChats.set(clean, result)
