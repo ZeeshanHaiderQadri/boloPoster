@@ -6,6 +6,7 @@
  */
 import { z } from 'zod'
 import { touchAgentConnection } from '../lib/agents/store'
+import { refreshPost, refreshWorkspace, summary } from '../lib/engagement'
 import { createPost, listPosts, publishPost, schedulePost } from '../lib/posts'
 import { prisma } from '../lib/prisma'
 import { decodeStringArray } from '../lib/validation'
@@ -171,6 +172,35 @@ export const tools: McpTool[] = [
         status: post.status,
         scheduled_at: post.schedule?.scheduledAt.toISOString() ?? null,
       }
+    },
+  },
+  {
+    name: 'social_get_engagement',
+    description:
+      'Read the live numbers of the published posts: likes, comments, shares and views, as they stand now. Reads the platforms again before answering.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        post_id: { type: 'string', description: 'Only read this one post. Leave it out for the whole workspace.' },
+      },
+      additionalProperties: false,
+    },
+    async handler(args) {
+      const input = z.object({ post_id: z.string().min(1).optional() }).parse(args)
+      const user = await getLocalWorkspaceUser()
+
+      if (input.post_id) {
+        const outcome = await refreshPost(input.post_id, user.id)
+        return {
+          post_id: input.post_id,
+          refreshed: outcome.refreshed,
+          failed: outcome.failed,
+          deliveries: outcome.deliveries,
+        }
+      }
+
+      const outcome = await refreshWorkspace(user.id)
+      return { ...outcome, engagement: await summary(user.id) }
     },
   },
   {

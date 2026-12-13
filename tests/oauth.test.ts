@@ -77,7 +77,7 @@ describe('authorization URL', () => {
 
   it('joins TikTok scopes with commas', () => {
     const url = new URL(generateAuthorizationUrl('tiktok'))
-    assert.equal(url.searchParams.get('scope'), 'user.info.basic,video.publish,video.upload')
+    assert.equal(url.searchParams.get('scope'), 'user.info.basic,video.publish,video.upload,video.list')
   })
 
   it('no longer requests the retired LinkedIn scopes', () => {

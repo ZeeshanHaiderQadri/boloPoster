@@ -58,6 +58,27 @@ export const coverImageSchema = z
   .nullable()
   .optional()
 
+/**
+ * Reads the settings of a connection, ignoring a broken value.
+ *
+ * A row that was written by an older version of the app may hold anything at
+ * all, so every value is checked before it is used.
+ */
+export function decodeStringMap(value: string | null | undefined): Record<string, string> {
+  if (!value) return {}
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const result: Record<string, string> = {}
+    for (const [key, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof entry === 'string') result[key] = entry
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
 export function encodeStringArray(values: string[]): string {
   return JSON.stringify(values)
 }
