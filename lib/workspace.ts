@@ -18,6 +18,22 @@ export type WorkspaceUser = Pick<User, 'id' | 'email' | 'name' | 'image'>
 export type WorkspaceRequest = NextRequest | NextApiRequest
 
 /**
+ * The single local workspace that is used when nobody is signed in, for
+ * example by the MCP server and the command line agent.
+ */
+export async function getLocalWorkspaceUser(): Promise<WorkspaceUser> {
+  return prisma.user.upsert({
+    where: { email: LOCAL_EMAIL },
+    update: {},
+    create: {
+      email: LOCAL_EMAIL,
+      name: 'Local Workspace',
+    },
+    select: safeUserSelect,
+  })
+}
+
+/**
  * Resolves the signed-in user's database record, or the stable local workspace.
  * Passing a Pages API response lets NextAuth refresh its session cookie.
  */
@@ -53,13 +69,5 @@ export async function getWorkspaceUser(
     })
   }
 
-  return prisma.user.upsert({
-    where: { email: LOCAL_EMAIL },
-    update: {},
-    create: {
-      email: LOCAL_EMAIL,
-      name: 'Local Workspace',
-    },
-    select: safeUserSelect,
-  })
+  return getLocalWorkspaceUser()
 }

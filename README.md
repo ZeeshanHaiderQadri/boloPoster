@@ -83,6 +83,54 @@ The catalog of platforms the dashboard renders lives in
 `lib/oauth/providers.ts`. Platforms without an adapter are listed for
 planning purposes and cannot be connected yet.
 
+## Agents
+
+Agents drive Bolo Poster through the **Model Context Protocol**. The MCP
+server exposes the social tools of the workspace, so an agent can list the
+connected accounts, write a post, publish it and schedule it.
+
+```bash
+npm run mcp
+```
+
+Point the agent at that command:
+
+```json
+{
+  "mcpServers": {
+    "bolo-poster": {
+      "command": "npm",
+      "args": ["run", "--silent", "mcp"],
+      "cwd": "/path/to/bolo-poster"
+    }
+  }
+}
+```
+
+| Tool | What it does |
+|---|---|
+| `social_list_accounts` | the connected social accounts |
+| `social_list_posts` | recent posts with the state of every delivery |
+| `social_create_post` | create a post for one or more accounts |
+| `social_post_now` | publish a post immediately |
+| `social_schedule_post` | schedule a post for later |
+| `social_list_schedules` | what is scheduled and when |
+
+Set `BOLO_AGENT_ID` when starting the server to attribute the work to one of
+the agents in the **Agents** page of the dashboard.
+
+Agents that cannot speak MCP can use the command line client instead:
+
+```bash
+npm run --silent bolo -- accounts
+npm run --silent bolo -- posts --limit 10
+npm run --silent bolo -- create --text "Launch day" --accounts <id>
+npm run --silent bolo -- publish <post-id>
+```
+
+The **Agents** page lists every supported agent with what it needs: an MCP
+client, a command line tool on this machine, or an API key.
+
 ## Publishing
 
 A connected account can publish. Write a post in **Content Calendar**, pick the

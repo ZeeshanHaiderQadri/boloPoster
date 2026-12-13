@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import {
   BarChart3,
+  Bot,
   Calendar,
   ChevronRight,
   FileText,
@@ -26,6 +27,7 @@ const navigation = [
   { href: '/calendar', label: 'Calendar', icon: Calendar },
   { href: '/analytics', label: 'Analytics', icon: BarChart3 },
   { href: '/connections', label: 'Connections', icon: Unplug },
+  { href: '/agents', label: 'Agents', icon: Bot },
   { href: '/files', label: 'Files', icon: FileText },
   { href: '/images', label: 'Images', icon: Image },
   { href: '/projects', label: 'Projects', icon: Folder },
