@@ -1,7 +1,8 @@
 import type { NextRequest } from 'next/server'
 import { z } from 'zod'
-import { apiErrorResponse, jsonResponse, readJsonBody } from '@/lib/api'
+import { ApiError, apiErrorResponse, jsonResponse, readJsonBody } from '@/lib/api'
 import { getQuickConnector, QUICK_CONNECTORS } from '@/lib/connectors/quick'
+import { PublishError } from '@/lib/publish/types'
 import { prisma } from '@/lib/prisma'
 import { getWorkspaceUser } from '@/lib/workspace'
 
@@ -45,7 +46,14 @@ export async function POST(request: NextRequest) {
     const connector = getQuickConnector(input.platform)
     if (!connector) return jsonResponse({ error: 'This platform is not connected with a credential' }, 400)
 
-    const account = await connector.verify(input.values)
+    let account
+    try {
+      account = await connector.verify(input.values)
+    } catch (error) {
+      // The reason the platform gave is the answer the user needs.
+      if (error instanceof PublishError) throw new ApiError(error.message, 422)
+      throw error
+    }
     const secret = input.values[connector.secretField]?.trim()
     if (!secret) return jsonResponse({ error: 'The credential is missing' }, 400)
 

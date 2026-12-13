@@ -136,3 +136,51 @@ describe('provider setup', () => {
     }
   })
 })
+
+describe('telegram chat reference', () => {
+  it('accepts a name, a link or an id', async () => {
+    const telegram = getQuickConnector('telegram')!
+    const seen: string[] = []
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL) => {
+      const url = String(input)
+      seen.push(url)
+      if (url.includes('getMe')) {
+        return new Response(JSON.stringify({ ok: true, result: { id: 42, username: 'bolobot' } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true, result: { id: -1001, title: 'Bolo news' } }), { status: 200 })
+    }) as typeof fetch
+
+    try {
+      for (const reference of ['@bolo_news', 'https://t.me/bolo_news', 'bolo_news']) {
+        await telegram.verify({ token: 'bot-token', chatId: reference })
+      }
+      const chats = seen.filter((url) => url.includes('getChat'))
+      assert.equal(chats.length, 3)
+      for (const url of chats) assert.ok(url.includes('chat_id=%40bolo_news'), url)
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  it('refuses the bot itself with the reason', async () => {
+    const telegram = getQuickConnector('telegram')!
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes('getMe')) {
+        return new Response(JSON.stringify({ ok: true, result: { id: 42, username: 'bolobot' } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true, result: { id: 42, type: 'private' } }), { status: 200 })
+    }) as typeof fetch
+
+    try {
+      await assert.rejects(
+        () => telegram.verify({ token: 'bot-token', chatId: '42' }),
+        (error: unknown) => error instanceof Error && error.message.includes('bot itself'),
+      )
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+})

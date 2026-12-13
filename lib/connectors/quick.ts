@@ -80,6 +80,14 @@ function requireValue(values: Record<string, string>, key: string, label: string
   return value
 }
 
+/** Accepts a channel name, its id, or the link people copy from Telegram. */
+function normaliseTelegramChat(value: string): string {
+  const trimmed = value.trim()
+  const link = /^https?:\/\/(?:t\.me|telegram\.me)\/(?:s\/)?([^/?#]+)/i.exec(trimmed)
+  if (link) return `@${link[1]}`
+  return trimmed.startsWith('@') || trimmed.startsWith('-') ? trimmed : `@${trimmed.replace(/^@/, '')}`
+}
+
 function normaliseSite(site: string): string {
   const trimmed = site.trim().replace(/\/+$/, '')
   if (!/^https?:\/\//i.test(trimmed)) throw new ApiError('The site address needs to start with http:// or https://', 400)
@@ -90,7 +98,7 @@ const telegram: QuickConnector = {
   platform: 'telegram',
   name: 'Telegram',
   requirement: 'A bot token and the channel it posts to',
-  guide: 'Create a bot with @BotFather to get the token, then add it to the channel and open the channel to find its id.',
+  guide: 'Create a bot with @BotFather to get the token, add the bot to the channel as an administrator, then paste the @name of the channel (for example @bolo_news). A bot cannot post to itself, and a private chat only works once the person has written to the bot first.',
   docs: 'https://core.telegram.org/bots#botfather',
   fields: [
     { key: 'token', label: 'Bot token', placeholder: '123456789:AAH...', required: true, type: 'password', hint: 'From @BotFather' },
@@ -98,9 +106,17 @@ const telegram: QuickConnector = {
   ],
   async verify(values) {
     const token = requireValue(values, 'token', 'The bot token')
-    const chatId = requireValue(values, 'chatId', 'The channel')
-    const me = await readJson(`https://api.telegram.org/bot${token}/getMe`)
-    if (!me.ok) throw new PublishError('The bot token was rejected by Telegram', 'publish_failed')
+    const chatId = normaliseTelegramChat(requireValue(values, 'chatId', 'The channel'))
+    let me: any
+    try {
+      me = await readJson(`https://api.telegram.org/bot${token}/getMe`)
+    } catch {
+      throw new PublishError(
+        'Telegram rejected the bot token. Copy it again from @BotFather, it often has a space in it.',
+        'publish_failed',
+      )
+    }
+    if (!me.ok) throw new PublishError('Telegram rejected the bot token. Copy it again from @BotFather.', 'publish_failed')
 
     const chat = await readJson(`https://api.telegram.org/bot${token}/getChat?chat_id=${encodeURIComponent(chatId)}`)
     if (!chat.ok) {
@@ -135,7 +151,7 @@ const telegram: QuickConnector = {
   },
   async publish(values, content) {
     const token = requireValue(values, 'token', 'The bot token')
-    const chatId = requireValue(values, 'chatId', 'The channel id')
+    const chatId = normaliseTelegramChat(requireValue(values, 'chatId', 'The channel'))
     const data = await readJson(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -152,7 +168,7 @@ const discord: QuickConnector = {
   platform: 'discord',
   name: 'Discord',
   requirement: 'A bot token and the channel it posts to',
-  guide: 'Create a bot in the Discord developer portal, invite it to your server with the send messages permission, then copy the channel id.',
+  guide: 'Create a bot in the Discord developer portal, invite it to your server with the send messages permission, then copy the id of the channel it should post in.',
   docs: 'https://discord.com/developers/applications',
   fields: [
     { key: 'token', label: 'Bot token', placeholder: 'MTIz...', required: true, type: 'password', hint: 'From the bot page of your application' },
