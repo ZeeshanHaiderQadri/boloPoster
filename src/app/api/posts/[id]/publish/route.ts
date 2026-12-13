@@ -19,6 +19,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       post: toPostContract(post),
       published: outcome.published,
       failed: outcome.failed,
+      deliveries: outcome.deliveries,
     })
   } catch (error) {
     return apiErrorResponse(error)

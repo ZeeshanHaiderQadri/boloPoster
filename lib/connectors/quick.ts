@@ -65,6 +65,7 @@ async function readJson(url: string, init: RequestInit = {}): Promise<any> {
   if (!response.ok) {
     const detail =
       payload?.message ||
+      payload?.description ||
       payload?.error_description ||
       payload?.error ||
       (typeof payload === 'string' ? payload.slice(0, 200) : '')
@@ -93,18 +94,42 @@ const telegram: QuickConnector = {
   docs: 'https://core.telegram.org/bots#botfather',
   fields: [
     { key: 'token', label: 'Bot token', placeholder: '123456789:AAH...', required: true, type: 'password', hint: 'From @BotFather' },
-    { key: 'chatId', label: 'Channel id', placeholder: '-1001234567890', required: true, hint: 'The id of the channel the bot posts to' },
+    { key: 'chatId', label: 'Channel', placeholder: '@your_channel or -1001234567890', required: true, hint: 'Add the bot to the channel first, then paste its @name or its id' },
   ],
   async verify(values) {
     const token = requireValue(values, 'token', 'The bot token')
-    const chatId = requireValue(values, 'chatId', 'The channel id')
+    const chatId = requireValue(values, 'chatId', 'The channel')
     const me = await readJson(`https://api.telegram.org/bot${token}/getMe`)
     if (!me.ok) throw new PublishError('The bot token was rejected by Telegram', 'publish_failed')
+
     const chat = await readJson(`https://api.telegram.org/bot${token}/getChat?chat_id=${encodeURIComponent(chatId)}`)
-    if (!chat.ok) throw new PublishError('The channel was not found. Add the bot to the channel first.', 'publish_failed')
+    if (!chat.ok) {
+      throw new PublishError(
+        'Telegram did not find that chat. Use the @name of the channel, and add the bot to it first.',
+        'publish_failed',
+      )
+    }
+
+    // A bot cannot post to itself, and posting to a private chat needs the
+    // person to start the conversation with the bot first.
+    const botId = String(me.result?.id ?? '')
+    const resolvedId = String(chat.result?.id ?? '')
+    if (resolvedId && botId && resolvedId === botId) {
+      throw new PublishError(
+        'That is the bot itself. Paste the channel instead, for example @your_channel.',
+        'publish_failed',
+      )
+    }
+    if (chat.result?.type === 'private' && resolvedId !== botId) {
+      throw new PublishError(
+        'For a private chat the person has to send a message to the bot first, otherwise Telegram blocks the post.',
+        'publish_failed',
+      )
+    }
+
     return {
       providerAccountId: chatId,
-      name: chat.result?.title ?? chat.result?.username ?? 'Telegram channel',
+      name: chat.result?.title ?? chat.result?.first_name ?? 'Telegram channel',
       handle: chat.result?.username ? `@${chat.result.username}` : undefined,
     }
   },
@@ -131,7 +156,7 @@ const discord: QuickConnector = {
   docs: 'https://discord.com/developers/applications',
   fields: [
     { key: 'token', label: 'Bot token', placeholder: 'MTIz...', required: true, type: 'password', hint: 'From the bot page of your application' },
-    { key: 'channelId', label: 'Channel id', placeholder: '123456789012345678', required: true, hint: 'Enable developer mode in Discord to copy it' },
+    { key: 'channelId', label: 'Channel id', placeholder: '123456789012345678', required: true, hint: 'Enable developer mode in Discord to copy it, and give the bot the send messages permission' },
   ],
   async verify(values) {
     const token = requireValue(values, 'token', 'The bot token')

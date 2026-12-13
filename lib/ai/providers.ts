@@ -8,6 +8,14 @@ export interface ProviderContext {
   openaiApiKey: string
   anthropicApiKey: string
   googleApiKey: string
+  /** OpenAI compatible endpoints the workspace connected. */
+  endpoints: {
+    id: string
+    name: string
+    baseUrl: string
+    apiKey: string | null
+    models: string[]
+  }[]
 }
 
 function hasTextModel(model: string): boolean {
@@ -97,6 +105,27 @@ export async function listAiModels(context: ProviderContext): Promise<{
       model,
       label: model,
       type: isImageModel('google', model) ? 'image' : 'text',
+    })
+  }
+
+  for (const endpoint of context.endpoints ?? []) {
+    for (const model of endpoint.models) {
+      models.push({
+        id: buildModelId('custom', `${endpoint.id}:${model}`),
+        provider: 'custom',
+        model: `${endpoint.id}:${model}`,
+        label: `${endpoint.name} · ${model}`,
+        type: 'text',
+      })
+    }
+    providers.push({
+      id: 'custom',
+      label: `${endpoint.name} (${endpoint.baseUrl})`,
+      configured: true,
+      reachable: endpoint.models.length > 0,
+      detail: endpoint.models.length
+        ? `${endpoint.models.length} models`
+        : 'The endpoint reported no models',
     })
   }
 

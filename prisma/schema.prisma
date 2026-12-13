@@ -24,6 +24,7 @@ model User {
   sessions  Session[]
   socialAccounts SocialAccount[]
   agentConnections AgentConnection[]
+  aiEndpoints     AiEndpoint[]
 }
 
 /// An agent connected to this workspace, for example an MCP client or a
@@ -105,6 +106,24 @@ model SocialAccount {
   deliveries PostDelivery[]
 }
 
+
+/// A model provider that speaks the OpenAI API, such as LM Studio, vLLM,
+/// OpenRouter, Groq or any other gateway with an OpenAI compatible route.
+model AiEndpoint {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  baseUrl   String
+  apiKey    String?
+  /// The models the endpoint reported when it was last checked.
+  models    String   @default("[]")
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
 
 /// The OAuth app of a provider, set up once by whoever runs the workspace.
 ///

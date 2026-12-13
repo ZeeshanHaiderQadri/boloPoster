@@ -10,6 +10,7 @@ const context: ProviderContext = {
   openaiApiKey: '',
   anthropicApiKey: '',
   googleApiKey: '',
+  endpoints: [],
 }
 
 interface Recorded {

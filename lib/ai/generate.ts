@@ -147,6 +147,35 @@ export async function generateText(options: TextGenerationOptions): Promise<stri
       return text
     }
 
+    case 'custom': {
+      const separator = parsed.model.indexOf(':')
+      const endpointId = separator > 0 ? parsed.model.slice(0, separator) : ''
+      const model = separator > 0 ? parsed.model.slice(separator + 1) : parsed.model
+      const endpoint = (options.context.endpoints ?? []).find((entry) => entry.id === endpointId)
+      if (!endpoint) throw new ApiError('This endpoint is no longer connected', 400)
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      if (endpoint.apiKey) headers.Authorization = `Bearer ${endpoint.apiKey}`
+
+      const data = await postJson(
+        `${endpoint.baseUrl.replace(/\/$/, '')}/chat/completions`,
+        {
+          model,
+          messages: [
+            ...(options.system ? [{ role: 'system', content: options.system }] : []),
+            { role: 'user', content: prompt },
+          ],
+          ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
+        },
+        headers,
+      )
+      const text = data?.choices?.[0]?.message?.content
+      if (typeof text !== 'string' || !text.trim()) {
+        throw new ApiError('The model returned an empty answer', 502)
+      }
+      return text.trim()
+    }
+
     default:
       throw new ApiError('Unknown provider', 400)
   }
