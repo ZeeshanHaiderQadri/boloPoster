@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   AlertCircle,
+  Check,
   Copy,
   GripVertical,
   Image as ImageIcon,
@@ -76,6 +77,8 @@ export default function StudioPage() {
   const [prompt, setPrompt] = useState('')
   const [tone, setTone] = useState('')
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([])
+  const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([])
+  const [platformSearch, setPlatformSearch] = useState('')
   const [results, setResults] = useState<GeneratedResult[]>([])
   const [generating, setGenerating] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -176,13 +179,35 @@ export default function StudioPage() {
     )
   }
 
+  function togglePlatform(platformId: string) {
+    setSelectedPlatforms((current) =>
+      current.includes(platformId)
+        ? current.filter((id) => id !== platformId)
+        : [...current, platformId],
+    )
+  }
+
+  const connectedPlatforms = useMemo(
+    () => new Set(accounts.map((account) => account.provider)),
+    [accounts],
+  )
+
+  const visiblePlatforms = useMemo(() => {
+    const term = platformSearch.trim().toLowerCase()
+    return PLATFORM_CATALOG.filter((platform) => {
+      if (!term) return true
+      return platform.name.toLowerCase().includes(term) || platform.description.toLowerCase().includes(term)
+    }).slice(0, 24)
+  }, [platformSearch])
+
   const targetPlatforms = useMemo(
-    () => Array.from(new Set(
-      selectedAccounts
+    () => Array.from(new Set([
+      ...selectedPlatforms,
+      ...selectedAccounts
         .map((id) => accounts.find((account) => account.id === id)?.provider)
         .filter((provider): provider is string => Boolean(provider)),
-    )),
-    [selectedAccounts, accounts],
+    ])),
+    [selectedPlatforms, selectedAccounts, accounts],
   )
 
   async function generate() {
@@ -383,50 +408,87 @@ export default function StudioPage() {
               {/* Targets */}
               <div className="bg-white/5 border border-white/10 rounded-xl p-4">
                 <div className="flex items-center justify-between mb-3">
-                  <span className="text-[11px] text-white/40 uppercase tracking-wide font-mono">Target accounts</span>
+                  <span className="text-[11px] text-white/40 uppercase tracking-wide font-mono">Write for</span>
                   <a href="/connections" className="text-[11px] text-[#5ee7c6] hover:underline">Manage connections</a>
                 </div>
-                {accounts.length === 0 ? (
-                  <p className="text-[12px] leading-5 text-white/45">
-                    No account is connected yet. <a href="/connections" className="text-[#5ee7c6] hover:underline">Connect one</a> and it shows up here as a target.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {accounts.map((account) => {
-                      const meta = PLATFORM_BY_ID.get(account.provider)
-                      const checked = selectedAccounts.includes(account.id)
+
+                {accounts.length > 0 && (
+                  <div className="mb-4">
+                    <p className="text-[11px] text-white/30 mb-2">Your accounts · these can be published</p>
+                    <div className="flex flex-wrap gap-2">
+                      {accounts.map((account) => {
+                        const meta = PLATFORM_BY_ID.get(account.provider)
+                        const checked = selectedAccounts.includes(account.id)
+                        return (
+                          <label
+                            key={account.id}
+                            className={clsx(
+                              'flex items-center gap-2 px-3 py-2 border rounded-lg cursor-pointer text-[12px] transition-colors',
+                              checked ? 'bg-white/5 border-white/20' : 'bg-transparent border-white/10 hover:border-white/20',
+                            )}
+                          >
+                            <input type="checkbox" checked={checked} onChange={() => toggleAccount(account.id)} className="w-4 h-4 accent-[#00d4aa]" />
+                            <span
+                              className="w-6 h-6 rounded flex items-center justify-center text-[10px] font-bold"
+                              style={{ background: meta?.accent ?? '#374151' }}
+                            >
+                              {meta?.mark ?? '•'}
+                            </span>
+                            <span>{meta?.name ?? account.provider}</span>
+                            <span className="text-[10px] text-white/35">{account.accountHandle || account.accountName || ''}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <p className="text-[11px] text-white/30 mb-2">Any platform · drafts you can copy or publish later</p>
+                  <input
+                    type="search"
+                    value={platformSearch}
+                    onChange={(event) => setPlatformSearch(event.target.value)}
+                    placeholder="Search platforms"
+                    className="w-full mb-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-lg text-[12px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]"
+                  />
+                  <div className="flex flex-wrap gap-2 max-h-[168px] overflow-y-auto pr-1">
+                    {visiblePlatforms.map((platform) => {
+                      const checked = selectedPlatforms.includes(platform.id)
+                      const connected = connectedPlatforms.has(platform.id)
                       return (
-                        <label
-                          key={account.id}
+                        <button
+                          key={platform.id}
+                          type="button"
+                          onClick={() => togglePlatform(platform.id)}
                           className={clsx(
-                            'flex items-center gap-2 px-3 py-2 border rounded-lg cursor-pointer text-[12px] transition-colors',
-                            checked ? 'bg-white/5 border-white/20' : 'bg-transparent border-white/10 hover:border-white/20',
+                            'flex items-center gap-1.5 px-2.5 py-1.5 border rounded-lg text-[11px] transition-colors',
+                            checked ? 'bg-white/5 border-white/25 text-white' : 'bg-transparent border-white/10 text-white/55 hover:border-white/20',
                           )}
                         >
-                          <input type="checkbox" checked={checked} onChange={() => toggleAccount(account.id)} className="w-4 h-4 accent-[#00d4aa]" />
                           <span
-                            className="w-6 h-6 rounded flex items-center justify-center text-[10px] font-bold"
-                            style={{ background: meta?.accent ?? '#374151' }}
+                            className="w-4 h-4 rounded flex items-center justify-center text-[8px] font-bold"
+                            style={{ background: platform.accent }}
                           >
-                            {meta?.mark ?? '•'}
+                            {platform.mark}
                           </span>
-                          <span>{meta?.name ?? account.provider}</span>
-                          <span className="text-[10px] text-white/35">{account.accountHandle || account.accountName || ''}</span>
-                        </label>
+                          {platform.name}
+                          {connected && <Check className="w-3 h-3 text-[#5ee7c6]" />}
+                        </button>
                       )
                     })}
                   </div>
-                )}
+                </div>
               </div>
 
               <div className="flex gap-3">
                 <button
                   onClick={() => void generate()}
-                  disabled={generating || !prompt.trim() || !modelId || selectedAccounts.length === 0}
+                  disabled={generating || !prompt.trim() || !modelId || targetPlatforms.length === 0}
                   className="flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-[#00d4aa] text-[#06231d] text-[13px] font-semibold hover:bg-[#5ee7c6] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                  {generating ? 'Writing…' : `Generate for ${selectedAccounts.length} account${selectedAccounts.length === 1 ? '' : 's'}`}
+                  {generating ? 'Writing…' : `Generate for ${targetPlatforms.length} platform${targetPlatforms.length === 1 ? '' : 's'}`}
                 </button>
               </div>
             </div>
@@ -532,7 +594,7 @@ export default function StudioPage() {
                           <p className="text-[13px] leading-relaxed whitespace-pre-wrap text-white/90">{result.content}</p>
                         )}
                       </div>
-                      {!result.error && result.content && (
+                      {!result.error && result.content && connectedPlatforms.has(result.platform) && (
                         <div className="px-4 pb-4">
                           <button
                             onClick={() => void publishResult(result)}

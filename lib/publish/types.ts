@@ -29,6 +29,8 @@ export interface PublishAccount {
   tokenContext: string
   /** Facebook Page that backs a page or Instagram account. */
   pageId: string | null
+  /** Settings of the connector, for example the instance or the channel. */
+  config: Record<string, string>
 }
 
 /**

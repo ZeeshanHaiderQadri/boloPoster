@@ -131,6 +131,25 @@ npm run --silent bolo -- publish <post-id>
 The **Agents** page lists every supported agent with what it needs: an MCP
 client, a command line tool on this machine, or an API key.
 
+## Connecting an account
+
+There are three ways to connect, and none of them asks a normal user for
+developer credentials.
+
+**Sign in on the provider's page.** The platforms with an OAuth adapter open
+the provider's own sign in page, the user authorises there, and Bolo Poster
+gets the token back. The person who runs the workspace sets the provider up
+once — either in the environment or straight in the app, under
+**Connections → Set up** — by pasting the client id and the client secret of
+an app they created in the provider's developer console.
+
+**Connect with a token.** Telegram, Discord, Bluesky, Mastodon, WordPress,
+DEV.to, Lemmy, Hashnode and Dribbble have no OAuth app for the user to
+create. For those, the user copies one credential from the platform and pastes
+it into the form. Bolo Poster checks it with the platform before it is stored.
+
+**Not built yet.** The rest of the catalog is listed so the plan is visible.
+
 ## Publishing
 
 A connected account can publish. Write a post in **Content Calendar**, pick the

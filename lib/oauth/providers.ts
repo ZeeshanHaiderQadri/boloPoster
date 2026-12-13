@@ -51,6 +51,10 @@ export interface ProviderDefinition {
   longLived?: { url: string; grantType: string }
   /** Refresh of a long-lived token where the provider issues one. */
   refresh?: { url: string; grantType: string; method: 'get' | 'post' }
+  /** Where the owner creates the app for this provider. */
+  consoleUrl: string
+  /** Short steps for the person who sets the provider up. */
+  guide: string
   /** Providers that reject requests without a unique User-Agent. */
   userAgent?: string
 }
@@ -62,6 +66,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     clientIdEnv: ['X_API_KEY', 'X_CLIENT_ID'],
     clientSecretEnv: 'X_API_SECRET',
     redirectUriEnv: 'X_REDIRECT_URI',
+    consoleUrl: 'https://developer.x.com/en/portal/dashboard',
+    guide: 'Create an app in the developer portal, open OAuth 2.0, copy the client id and the client secret, and add the redirect URI.',
     authorizationUrl: 'https://x.com/i/oauth2/authorize',
     tokenUrl: 'https://api.x.com/2/oauth2/token',
     apiUrl: 'https://api.x.com/2',
@@ -80,6 +86,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     clientIdEnv: ['INSTAGRAM_CLIENT_ID'],
     clientSecretEnv: 'INSTAGRAM_CLIENT_SECRET',
     redirectUriEnv: 'INSTAGRAM_REDIRECT_URI',
+    consoleUrl: 'https://developers.facebook.com/apps',
+    guide: 'Create a Meta app, add the Facebook Login product, copy the client id and the client secret, and add the redirect URI.',
     authorizationUrl: 'https://www.facebook.com/v18.0/dialog/oauth',
     tokenUrl: 'https://graph.facebook.com/v18.0/oauth/access_token',
     apiUrl: 'https://graph.facebook.com/v18.0',
@@ -98,6 +106,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     clientIdEnv: ['FACEBOOK_CLIENT_ID'],
     clientSecretEnv: 'FACEBOOK_CLIENT_SECRET',
     redirectUriEnv: 'FACEBOOK_REDIRECT_URI',
+    consoleUrl: 'https://developers.facebook.com/apps',
+    guide: 'Create a Meta app, add the Facebook Login product, copy the client id and the client secret, and add the redirect URI.',
     authorizationUrl: 'https://www.facebook.com/v18.0/dialog/oauth',
     tokenUrl: 'https://graph.facebook.com/v18.0/oauth/access_token',
     apiUrl: 'https://graph.facebook.com/v18.0',
@@ -116,6 +126,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     clientIdEnv: ['THREADS_CLIENT_ID'],
     clientSecretEnv: 'THREADS_CLIENT_SECRET',
     redirectUriEnv: 'THREADS_REDIRECT_URI',
+    consoleUrl: 'https://developers.facebook.com/apps',
+    guide: 'Create a Meta app, add the Threads API product, copy the client id and the client secret, and add the redirect URI.',
     authorizationUrl: 'https://www.threads.com/oauth/authorize',
     tokenUrl: 'https://graph.threads.net/oauth/access_token',
     apiUrl: 'https://graph.threads.net/v1.0',
@@ -136,6 +148,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     clientIdEnv: ['TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_ID'],
     clientSecretEnv: 'TIKTOK_CLIENT_SECRET',
     redirectUriEnv: 'TIKTOK_REDIRECT_URI',
+    consoleUrl: 'https://developers.tiktok.com/apps',
+    guide: 'Create an app, add the TikTok for Websites product, and copy the client key and the client secret.',
     authorizationUrl: 'https://www.tiktok.com/v2/oauth/authorize',
     tokenUrl: 'https://open.tiktokapis.com/v2/oauth/token/',
     apiUrl: 'https://open.tiktokapis.com',
@@ -154,6 +168,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     clientIdEnv: ['YOUTUBE_CLIENT_ID'],
     clientSecretEnv: 'YOUTUBE_CLIENT_SECRET',
     redirectUriEnv: 'YOUTUBE_REDIRECT_URI',
+    consoleUrl: 'https://console.cloud.google.com/apis/credentials',
+    guide: 'Create an OAuth client id in the Google console, enable the YouTube Data API v3, then copy the client id and the client secret.',
     authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
     tokenUrl: 'https://oauth2.googleapis.com/token',
     apiUrl: 'https://www.googleapis.com/youtube/v3',
@@ -172,6 +188,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     clientIdEnv: ['LINKEDIN_CLIENT_ID'],
     clientSecretEnv: 'LINKEDIN_CLIENT_SECRET',
     redirectUriEnv: 'LINKEDIN_REDIRECT_URI',
+    consoleUrl: 'https://www.linkedin.com/developers/apps',
+    guide: 'Create an app, request the Sign In with LinkedIn using OpenID Connect and Share on LinkedIn products, then copy the client id and the client secret.',
     authorizationUrl: 'https://www.linkedin.com/oauth/v2/authorization',
     tokenUrl: 'https://www.linkedin.com/oauth/v2/accessToken',
     apiUrl: 'https://api.linkedin.com/v2',
@@ -190,6 +208,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     clientIdEnv: ['PINTEREST_CLIENT_ID'],
     clientSecretEnv: 'PINTEREST_CLIENT_SECRET',
     redirectUriEnv: 'PINTEREST_REDIRECT_URI',
+    consoleUrl: 'https://developers.pinterest.com/apps/',
+    guide: 'Create an app, and copy the client id and the client secret.',
     authorizationUrl: 'https://www.pinterest.com/oauth/authorize',
     tokenUrl: 'https://api.pinterest.com/v5/oauth/token',
     apiUrl: 'https://api.pinterest.com/v5',
@@ -207,6 +227,8 @@ export const PROVIDERS: ProviderDefinition[] = [
     clientIdEnv: ['REDDIT_CLIENT_ID'],
     clientSecretEnv: 'REDDIT_CLIENT_SECRET',
     redirectUriEnv: 'REDDIT_REDIRECT_URI',
+    consoleUrl: 'https://www.reddit.com/prefs/apps',
+    guide: 'Create a script app, set the redirect URI, then copy the client id and the client secret.',
     authorizationUrl: 'https://www.reddit.com/api/v1/authorize',
     tokenUrl: 'https://www.reddit.com/api/v1/access_token',
     apiUrl: 'https://oauth.reddit.com',
