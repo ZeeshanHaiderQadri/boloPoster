@@ -49,11 +49,31 @@ interface GeneratedResult {
 }
 
 const PROMPT_TEMPLATES = [
-  { id: 'launch', label: 'Product Launch', prompt: 'Announce our new {product_name}. Highlight: {key_features}. Tone: {tone}. Call to action: {cta}.' },
-  { id: 'thread', label: 'X Thread', prompt: 'Write a thread about {topic}. The first post has to hook, the middle posts carry the value, the last one asks for a reply.' },
-  { id: 'carousel', label: 'LinkedIn Carousel', prompt: 'Write a {slides} slide carousel about {topic}. Give every slide a title and two short bullets.' },
-  { id: 'reel', label: 'Reel / TikTok Script', prompt: 'Write a {seconds} second video script about {topic}. Hook in the first three seconds, then the payoff, then the call to action. Include visual cues.' },
-  { id: 'repurpose', label: 'Cross-Platform Repurpose', prompt: 'Adapt this content for {platform}: "{original}". Keep the core message, change the format for the platform.' },
+  {
+    id: 'launch',
+    label: 'Product Launch',
+    prompt: 'Announce a new product. Say what it does, who it is for and what makes it different. End with one clear call to action.',
+  },
+  {
+    id: 'thread',
+    label: 'X Thread',
+    prompt: 'Write a thread of about six posts. The first post hooks, the middle posts carry the value, the last one asks for a reply.',
+  },
+  {
+    id: 'carousel',
+    label: 'LinkedIn Carousel',
+    prompt: 'Write a carousel of about six slides. Give every slide a title and two short bullets.',
+  },
+  {
+    id: 'reel',
+    label: 'Reel / TikTok Script',
+    prompt: 'Write a script for a thirty second video. Hook in the first three seconds, then the payoff, then the call to action. Include visual cues.',
+  },
+  {
+    id: 'repurpose',
+    label: 'Cross-Platform Repurpose',
+    prompt: 'Rewrite the content that is given below for this platform. Keep the core message and change the format, the length and the tone for the platform.',
+  },
 ]
 
 const PLATFORM_BY_ID = new Map(PLATFORM_CATALOG.map((platform) => [platform.id, platform]))

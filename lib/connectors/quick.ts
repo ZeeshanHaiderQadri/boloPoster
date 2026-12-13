@@ -178,34 +178,32 @@ const telegram: QuickConnector = {
           'publish_failed',
         )
       }
-      const isTheBot = String(chat.result?.id ?? '') === botId
-      if (isTheBot) {
+      if (String(chat.result?.id ?? '') === botId) {
         pastedTheBot = true
       } else {
+        // A chat that was named by hand wins. Only that one is connected, so
+        // nobody gets the channels of the bot they did not ask for.
         const id = chat.result?.username ? `@${chat.result.username}` : String(chat.result.id)
-        if (!chats.some((entry) => entry.id === id)) {
-          chats.unshift({
-            id,
-            numericId: String(chat.result.id),
-            name: chat.result?.title || chat.result?.first_name || id,
-            username: chat.result?.username ? `@${chat.result.username}` : undefined,
-            type: chat.result?.type ?? 'unknown',
-          })
-        }
+        return [{
+          providerAccountId: id,
+          name: chat.result?.title || chat.result?.first_name || id,
+          handle: chat.result?.username ? `@${chat.result.username}` : undefined,
+        }]
       }
     }
 
     const targets = chats.filter((chat) => chat.numericId !== botId)
     if (!targets.length) {
+      const botName = me.result?.username ? `@${me.result.username}` : 'the bot'
       if (pastedTheBot) {
         throw new PublishError(
-          'That is the bot itself. Pick a channel the bot administers, or a chat you have written to it.',
-          'publish_failed',
+          `That is the bot itself, so it cannot post to it. Leave the channel field empty and let the app find the chats.`,
+          'bot_itself',
         )
       }
       throw new PublishError(
-        'The bot has not received anything yet. Open the bot in Telegram and send it any message, or post in the channel with the bot as an administrator, then press the button again.',
-        'publish_failed',
+        `${botName} has not received anything yet. Send it any message in Telegram, or post in a channel where it is an administrator, then press "Find my channels" again.`,
+        'no_chats',
       )
     }
 
@@ -608,7 +606,19 @@ export async function discoverTelegramChats(token: string): Promise<DiscoveredCh
   const known = discoveredChats.get(clean)
   if (known?.length) return known
 
-  const data = await readJson(`https://api.telegram.org/bot${clean}/getUpdates?limit=100`)
+  let data: any
+  try {
+    data = await readJson(`https://api.telegram.org/bot${clean}/getUpdates?limit=100`)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ''
+    if (message.includes('Conflict')) {
+      throw new PublishError(
+        'Another program is reading this bot right now. Stop it, or use a bot that is not in use.',
+        'publish_failed',
+      )
+    }
+    throw error
+  }
   const updates = Array.isArray(data?.result) ? data.result : []
 
   const chats = new Map<string, DiscoveredChat>()

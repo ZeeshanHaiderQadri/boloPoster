@@ -338,3 +338,88 @@ describe('one credential, many targets', () => {
     }
   })
 })
+
+describe('telegram when the bot knows no chat', () => {
+  it('names the bot and says what to do next', async () => {
+    const telegram = getQuickConnector('telegram')!
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes('getMe')) {
+        return new Response(JSON.stringify({ ok: true, result: { id: 9015771369, username: 'BoloBabu_bot' } }), { status: 200 })
+      }
+      if (url.includes('getUpdates')) {
+        return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    }) as typeof fetch
+
+    try {
+      await assert.rejects(
+        () => telegram.resolve({ token: '9015771369:AAHemptybot0000000000000000000000' }),
+        (error: unknown) =>
+          error instanceof Error &&
+          error.message.includes('@BoloBabu_bot') &&
+          error.message.includes('has not received anything yet'),
+      )
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+})
+
+describe('which chats a token opens', () => {
+  const twoChats = {
+    ok: true,
+    result: [
+      { update_id: 1, message: { chat: { id: -1001, title: 'HNT Limited', type: 'channel', username: 'hntlimiteduk' } } },
+      { update_id: 2, channel_post: { chat: { id: -1002, title: 'My Channel', type: 'channel', username: 'my_channel' } } },
+    ],
+  }
+
+  function mockTelegram(chatResponse: unknown) {
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes('getMe')) {
+        return new Response(JSON.stringify({ ok: true, result: { id: 42, username: 'BoloBabu_bot' } }), { status: 200 })
+      }
+      if (url.includes('getUpdates')) {
+        return new Response(JSON.stringify(twoChats), { status: 200 })
+      }
+      if (url.includes('getChat')) {
+        return new Response(JSON.stringify(chatResponse), { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    }) as typeof fetch
+    return () => { globalThis.fetch = original }
+  }
+
+  it('connects only the chat that was named, not every chat of the bot', async () => {
+    const telegram = getQuickConnector('telegram')!
+    const restore = mockTelegram({ ok: true, result: { id: -1002, title: 'My Channel', type: 'channel', username: 'my_channel' } })
+    try {
+      const accounts = await telegram.resolve({
+        token: '111000222:ZZZnamedchat000000000000000000000',
+        chatId: '@my_channel',
+      })
+      assert.equal(accounts.length, 1, 'only the chat that was asked for')
+      assert.equal(accounts[0].providerAccountId, '@my_channel')
+      assert.equal(accounts[0].name, 'My Channel')
+    } finally {
+      restore()
+    }
+  })
+
+  it('connects every chat of the bot when no chat was named', async () => {
+    const telegram = getQuickConnector('telegram')!
+    const restore = mockTelegram({ ok: false })
+    try {
+      const accounts = await telegram.resolve({ token: '333000444:ZZZallchats00000000000000000000000' })
+      const ids = accounts.map((entry) => entry.providerAccountId).sort()
+      assert.deepEqual(ids, ['@hntlimiteduk', '@my_channel'], 'every chat of the bot is a target')
+    } finally {
+      restore()
+    }
+  })
+})

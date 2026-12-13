@@ -4,7 +4,9 @@ import { ZodError } from 'zod'
 export class ApiError extends Error {
   constructor(
     message: string,
-    public readonly status = 400
+    public readonly status = 400,
+    /** A machine readable reason, so the client can react to it. */
+    public readonly code?: string
   ) {
     super(message)
     this.name = 'ApiError'
@@ -20,7 +22,7 @@ export function jsonResponse(data: unknown, status = 200): NextResponse {
 
 export function apiErrorResponse(error: unknown): NextResponse {
   if (error instanceof ApiError) {
-    return jsonResponse({ error: error.message }, error.status)
+    return jsonResponse({ error: error.message, ...(error.code ? { code: error.code } : {}) }, error.status)
   }
 
   if (error instanceof ZodError) {

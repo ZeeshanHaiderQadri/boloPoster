@@ -4,6 +4,10 @@ export type PublishErrorCode =
   | 'unsupported_media'
   | 'invalid_content'
   | 'not_supported'
+  /** The credential points at the bot itself, which can never be a target. */
+  | 'bot_itself'
+  /** The credential is valid but has not reached a chat yet. */
+  | 'no_chats'
 
 export class PublishError extends Error {
   readonly code: PublishErrorCode
