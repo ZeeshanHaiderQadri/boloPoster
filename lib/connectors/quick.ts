@@ -684,7 +684,7 @@ export async function checkChatAccess(token: string, chatId: string): Promise<Ac
     return {
       ok: false,
       canPost: false,
-      reason: `${botName} is not a member of "${chatName}". Add it to the channel as an administrator with the right to post messages.`,
+      reason: `${botName} is not a member of "${chatName}". To let it post: open the channel, tap the channel name, choose Administrators, tap Add Administrator and search for ${botName}.`,
       chatName,
     }
   }
@@ -694,7 +694,7 @@ export async function checkChatAccess(token: string, chatId: string): Promise<Ac
     return {
       ok: false,
       canPost: false,
-      reason: `${botName} is only a member of "${chatName}". Give it the administrator right to post messages.`,
+      reason: `${botName} is only a member of "${chatName}". It needs the administrator right: channel name, Administrators, ${botName}, and keep Post Messages on.`,
       chatName,
     }
   }
