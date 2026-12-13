@@ -26,6 +26,7 @@ model User {
   agentConnections AgentConnection[]
   aiEndpoints     AiEndpoint[]
   discoveredChats DiscoveredChat[]
+  drafts          Draft[]
 }
 
 /// An agent connected to this workspace, for example an MCP client or a
@@ -126,6 +127,28 @@ model AiEndpoint {
   @@index([userId])
 }
 
+/// A post that is being written. A draft keeps the text, the mode, the media
+/// and the targets, so the work can be left and picked up later.
+model Draft {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String?
+  content   String   @default("")
+  /// post, text, image or html.
+  mode      String   @default("post")
+  html      String?
+  /// Image of the post, either a url or a file of the library.
+  imageUrl  String?
+  tone      String?
+  /// The platforms the draft is written for.
+  platforms String   @default("[]")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, updatedAt])
+}
+
 /// A chat that a credential has opened before.
 ///
 /// Telegram hands an update out only once, so the chats a bot knows are
@@ -200,6 +223,12 @@ model PostDelivery {
   externalUrl     String?
   error           String?
   publishedAt     DateTime?
+  /// Live numbers of the platform, filled in by the analytics worker.
+  likes           Int?
+  comments        Int?
+  shares          Int?
+  views           Int?
+  engagementAt    DateTime?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
