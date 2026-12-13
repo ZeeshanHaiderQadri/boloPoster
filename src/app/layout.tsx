@@ -1,13 +1,28 @@
-import { Inter } from 'next/font/google'
-import { Space_Grotesk } from 'next/font/google'
-import { JetBrains_Mono } from 'next/font/google'
+import localFont from 'next/font/local'
 import { AppShell } from '@/components/layout/app-shell'
 import { Providers } from './providers'
 import '../../styles/globals.css'
 
-const inter = Inter({ subsets: ['latin'], variable: '--font-body', weight: ['400', '500', '600', '700'] })
-const grotesk = Space_Grotesk({ subsets: ['latin'], variable: '--font-display', weight: ['500', '600', '700'] })
-const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-mono', weight: ['400', '500'] })
+// The fonts are self hosted so a build never depends on a font server being
+// reachable, and so the typography cannot change under the app.
+const inter = localFont({
+  src: '../fonts/Inter-Variable.woff2',
+  variable: '--font-body',
+  weight: '100 900',
+  display: 'swap',
+})
+const grotesk = localFont({
+  src: '../fonts/SpaceGrotesk-Variable.woff2',
+  variable: '--font-display',
+  weight: '300 700',
+  display: 'swap',
+})
+const mono = localFont({
+  src: '../fonts/JetBrainsMono-Variable.woff2',
+  variable: '--font-mono',
+  weight: '100 800',
+  display: 'swap',
+})
 
 export const metadata = {
   title: 'Bolo Poster — Content Command Center',
