@@ -279,9 +279,9 @@ export default function ConnectionsPage() {
       })
       if (!response.ok) throw new Error(await readError(response))
       const data = await response.json()
-      setDiscoveredChats(data.chats || [])
-      if (!data.chats?.length) {
-        setSetupError('The bot does not know any chat yet. Add it to the channel as an administrator, then send a message there and try again.')
+      if (data.chats?.length) setDiscoveredChats(data.chats)
+      if (!data.chats?.length && !discoveredChats.length) {
+        setSetupError('The bot has not received anything yet. Open the bot in Telegram and send it any message, or post in the channel with the bot as an administrator, then press this again.')
       }
     } catch (discoverError) {
       const message = discoverError instanceof Error ? discoverError.message : 'The chats could not be read.'

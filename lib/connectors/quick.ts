@@ -100,7 +100,10 @@ function normaliseTelegramChat(value: string): string {
   const trimmed = value.trim()
   const link = /^https?:\/\/(?:t\.me|telegram\.me)\/(?:s\/)?([^/?#]+)/i.exec(trimmed)
   if (link) return `@${link[1]}`
-  return trimmed.startsWith('@') || trimmed.startsWith('-') ? trimmed : `@${trimmed.replace(/^@/, '')}`
+  if (trimmed.startsWith('@')) return trimmed
+  // A numeric chat id stays a number. Telegram does not know "@123456789".
+  if (/^-?\d+$/.test(trimmed)) return trimmed
+  return `@${trimmed}`
 }
 
 function normaliseSite(site: string): string {
@@ -114,12 +117,12 @@ const TELEGRAM_TOKEN_PATTERN = /^\d{5,}:[A-Za-z0-9_-]{25,}$/
 const telegram: QuickConnector = {
   platform: 'telegram',
   name: 'Telegram',
-  requirement: 'A bot token and the channel it posts to',
-  guide: 'Create a bot with @BotFather to get the token, add the bot to the channel as an administrator, then paste the @name of the channel (for example @bolo_news). A bot cannot post to itself, and a private chat only works once the person has written to the bot first.',
+  requirement: 'A bot token and the chat or channel it posts to',
+  guide: 'Create a bot with @BotFather to get the token. For a channel, add the bot as an administrator and paste the @name of the channel. For a private chat, write to the bot first and paste the number @userinfobot gives you. A bot can never post to itself.',
   docs: 'https://core.telegram.org/bots#botfather',
   fields: [
     { key: 'token', label: 'Bot token', placeholder: '123456789:AAH...', required: true, type: 'password', hint: 'From @BotFather' },
-    { key: 'chatId', label: 'Channel', placeholder: '@your_channel or -1001234567890', required: true, hint: 'Add the bot to the channel first, then paste its @name or its id' },
+    { key: 'chatId', label: 'Channel or chat', placeholder: '@your_channel or -1001234567890', required: true, hint: 'For a channel: add the bot as an administrator and paste its @name. For a private chat: write to the bot first, then paste the number @userinfobot gives you.' },
   ],
   async verify(values) {
     const token = requireValue(values, 'token', 'The bot token').replace(/\s+/g, '')
@@ -504,7 +507,13 @@ export interface DiscoveredChat {
 /**
  * The chats a bot already knows. Telegram reports them through getUpdates,
  * so a bot that was added to a channel shows up here with its name.
+ *
+ * Telegram hands out an update once, so the chats of a token are remembered
+ * here. Without that, the second press of the button would come back empty
+ * and the person would think the bot forgot.
  */
+const discoveredChats = new Map<string, DiscoveredChat[]>()
+
 export async function discoverTelegramChats(token: string): Promise<DiscoveredChat[]> {
   const clean = token.trim().replace(/\s+/g, '')
   if (!TELEGRAM_TOKEN_PATTERN.test(clean)) {
@@ -513,6 +522,9 @@ export async function discoverTelegramChats(token: string): Promise<DiscoveredCh
       'publish_failed',
     )
   }
+
+  const known = discoveredChats.get(clean)
+  if (known?.length) return known
 
   const data = await readJson(`https://api.telegram.org/bot${clean}/getUpdates?limit=100`)
   const updates = Array.isArray(data?.result) ? data.result : []
@@ -531,7 +543,9 @@ export async function discoverTelegramChats(token: string): Promise<DiscoveredCh
       type: chat.type ?? 'unknown',
     })
   }
-  return Array.from(chats.values())
+  const result = Array.from(chats.values())
+  if (result.length) discoveredChats.set(clean, result)
+  return result
 }
 
 export const QUICK_CONNECTORS: QuickConnector[] = [

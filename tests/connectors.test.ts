@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
-import { isQuickConnector, QUICK_CONNECTORS, getQuickConnector } from '../lib/connectors/quick'
+import { discoverTelegramChats, getQuickConnector, isQuickConnector, QUICK_CONNECTORS } from '../lib/connectors/quick'
 import { PROVIDERS } from '../lib/oauth/providers'
 import { getPublishAdapter } from '../lib/publish/adapters'
 
@@ -140,6 +140,29 @@ describe('provider setup', () => {
 })
 
 describe('telegram chat reference', () => {
+  it('keeps a numeric id numeric, because telegram does not know "@123"', async () => {
+    const telegram = getQuickConnector('telegram')!
+    const seen: string[] = []
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL) => {
+      const url = String(input)
+      seen.push(url)
+      if (url.includes('getMe')) {
+        return new Response(JSON.stringify({ ok: true, result: { id: 42, username: 'bolobot' } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true, result: { id: -100777000111, type: 'channel' } }), { status: 200 })
+    }) as typeof fetch
+
+    try {
+      await telegram.verify({ token: TEST_TOKEN, chatId: '-100777000111' })
+      const chat = seen.find((url) => url.includes('getChat'))
+      assert.ok(chat?.includes('chat_id=-100777000111'), chat)
+      assert.ok(!chat?.includes('%40'), 'a numeric id must not become a name')
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
   it('accepts a name, a link or an id', async () => {
     const telegram = getQuickConnector('telegram')!
     const seen: string[] = []
@@ -228,6 +251,42 @@ describe('telegram token', () => {
       })
       assert.equal(account.providerAccountId, '@bolo_news')
       assert.ok(seen[0].includes('bot123456789:AAHabcdefghijklmnopqrstuvwxyz01/getMe'))
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+})
+
+describe('telegram discovery', () => {
+  it('remembers the chats of a token, because telegram hands an update out once', async () => {
+    const telegram = getQuickConnector('telegram')!
+    const original = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes('getUpdates')) {
+        calls += 1
+        if (calls > 1) return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 })
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            result: [{ update_id: 1, message: { chat: { id: -1001, title: 'Bolo news', type: 'channel', username: 'bolo_news' } } }],
+          }),
+          { status: 200 },
+        )
+      }
+      return new Response('{}', { status: 200 })
+    }) as typeof fetch
+
+    try {
+      const freshToken = '987654321:ZZHdiscoverycache000000000000000'
+      const first = await discoverTelegramChats(freshToken)
+      assert.equal(first.length, 1)
+      assert.equal(first[0].id, '@bolo_news')
+
+      const second = await discoverTelegramChats(freshToken)
+      assert.equal(second.length, 1, 'the chats of a token are remembered')
+      assert.equal(calls, 1, 'the platform is not asked a second time')
     } finally {
       globalThis.fetch = original
     }
