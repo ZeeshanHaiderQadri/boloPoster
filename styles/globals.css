@@ -1,0 +1,111 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Streaming Wall world tokens */
+  --ground: #0b0b0f;
+  --surface: #141419;
+  --surface-elevated: #1a1a22;
+  --border: #2a2a35;
+  --fg: #ffffff;
+  --fg-muted: #808080;
+  --fg-subtle: #555555;
+  --accent: #00d4aa;
+  --accent-dim: rgba(0, 212, 170, 0.15);
+  --focus-ring: rgba(0, 212, 170, 0.6);
+
+  /* Platform brand colors (used in gradient artwork only) */
+  --platform-x: #1d9bf0;
+  --platform-ig-start: #f58529;
+  --platform-ig-end: #dd2a7b;
+  --platform-li: #0a66c2;
+  --platform-tt: #00f2ea;
+  --platform-yt: #ff0000;
+  --platform-fb: #1877f2;
+
+  /* Status colors */
+  --status-published: #10b981;
+  --status-scheduled: #f59e0b;
+  --status-draft: #6b7280;
+  --status-failed: #ef4444;
+
+  /* Type scale */
+  --display: clamp(1.75rem, 2.5vw, 2.25rem);
+  --heading-lg: 1rem;
+  --body: 0.875rem;
+  --body-sm: 0.8125rem;
+  --caption: 0.75rem;
+  --mono: 0.8125rem;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--ground);
+  color: var(--fg);
+  font-family: var(--font-body), system-ui, sans-serif;
+  color-scheme: dark;
+  caret-color: var(--accent);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Scrollbars — themed from palette */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+*::-webkit-scrollbar-thumb:hover { background: var(--fg-subtle); }
+
+/* Selection */
+::selection { background: var(--accent-dim); color: var(--fg); }
+
+/* Focus ring — standard for all controls */
+:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring);
+  border-radius: 4px;
+}
+
+/* Custom utility for the wall */
+@layer utilities {
+  .tile-artwork {
+    position: absolute;
+    inset: 0;
+    background-size: cover;
+    background-position: center;
+    border-radius: 6px;
+  }
+  .tile-gradient {
+    position: absolute;
+    inset: 0;
+    border-radius: 6px;
+  }
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .scrollbar-hide::-webkit-scrollbar { display: none; }
+}
+
+/* Text selection themed */
+::-moz-selection { background: var(--accent-dim); color: var(--fg); }
+
+input, textarea, select { font: inherit; }
+a { text-underline-offset: 0.2em; }
+dialog::backdrop { background: rgba(0, 0, 0, 0.78); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

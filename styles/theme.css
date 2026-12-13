@@ -1,0 +1,138 @@
+/* Theme Color Tokens - Impeccable-inspired Design System */
+
+:root {
+  /* Light Theme - White/Yellow/Black/Green */
+  --background: 0 0% 100%;
+  --foreground: 222.2 47.4% 12.9%;
+  --card: 0 0% 100%;
+  --card-foreground: 222.2 47.4% 12.9%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 222.2 47.4% 12.9%;
+  --primary: 221 83.1% 53.3%;
+  --primary-foreground: 210 40% 98%;
+  --secondary: 210 40% 96.1%;
+  --secondary-foreground: 222 47.4% 11.2%;
+  --muted: 210 40% 96.1%;
+  --muted-foreground: 215.4 16.6% 46.9%;
+  --accent: 47.9 92.3% 54.1%;
+  --accent-foreground: 26 83.3% 98%;
+  --border: 214 32.1% 91.2%;
+  --input: 214 32.1% 91.2%;
+  --ring: 222.2 83.1% 53.3%;
+  --destructive: 0 84.8% 60.2%;
+  --destructive-foreground: 210 40% 98%;
+
+  /* Neon Accents */
+  --neon:blue: #00f5ff;
+  --neon:purple: #a855f7;
+  --neon:cyan: #06b6d4;
+  --neon:green: #22c55e;
+  --neon:pink: #ec4899;
+
+  /* Font sizes */
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.875rem;
+  --font-size-base: 1rem;
+  --font-size-lg: 1.125rem;
+  --font-size-xl: 1.25rem;
+  --font-size-2xl: 1.5rem;
+  --font-size-3xl: 1.875rem;
+  --font-size-4xl: 2.25rem;
+  --font-size-5xl: 3rem;
+  --font-size-6xl: 3.75rem;
+
+  /* Spacing scale */
+  --spacing: 0.25rem;
+}
+
+/* Dark Theme */
+[data-theme="dark"] {
+  --background: 222.2 84% 4.9%;
+  --foreground: 210 40% 98%;
+  --card: 223 47% 12.9%;
+  --card-foreground: 210 40% 98%;
+  --popover: 223 47% 12.9%;
+  --popover-foreground: 210 40% 98%;
+  --primary: 262.1 83.3% 57.8%;
+  --primary-foreground: 210 40% 98%;
+  --secondary: 217 32.6% 17.5%;
+  --secondary-foreground: 222.2 47.4% 11.2%;
+  --muted: 217 32.6% 17.5%;
+  --muted-foreground: 215.20.2% 65.1%;
+  --accent: 262.1 83.3% 57.8%;
+  --accent-foreground: 210 40% 98%;
+  --border: 217 32.6% 17.5%;
+  --input: 217 32.6% 17.5%;
+  --ring: 262.1 83.3% 57.8%;
+  --destructive: 0 84.8% 60.2%;
+  --destructive-foreground: 210 40% 98%;
+}
+
+/* Green Theme */
+[data-theme="green"] {
+  --background: 152.9 80% 54.5%;
+  --foreground: 222.2 47.4% 12.9%;
+  --card: 152.9 80% 54.5%;
+  --card-foreground: 210 40% 98%;
+  --popover: 152.9 80% 54.5%;
+  --popover-foreground: 210 40% 98%;
+  --primary: 145.6 62.1% 53.3%;
+  --primary-foreground: 222.2 47.4% 12.9%;
+  --secondary: 152.9 80% 54.5%;
+  --secondary-foreground: 210 40% 98%;
+  --muted: 152.9 80% 54.5%;
+  --muted-foreground: 210 40% 98%;
+  --accent: 145.6 62.1% 53.3%;
+  --accent-foreground: 210 40% 98%;
+  --border: 152.9 80% 54.5%;
+  --input: 152.9 80% 54.5%;
+  --ring: 145.6 62.1% 53.3%;
+  --destructive: 0 84.8% 60.2%;
+  --destructive-foreground: 210 40% 98%;
+}
+
+/* Yellow Theme */
+[data-theme="yellow"] {
+  --background: 47.9 92.3% 54.1%;
+  --foreground: 222.2 47.4% 12.9%;
+  --card: 47.9 92.3% 54.1%;
+  --card-foreground: 210 40% 98%;
+  --popover: 47.9 92.3% 54.1%;
+  --popover-foreground: 210 40% 98%;
+  --primary: 47.9 92.3% 54.1%;
+  --primary-foreground: 210 40% 98%;
+  --secondary: 47.9 92.3% 54.1%;
+  --secondary-foreground: 210 40% 98%;
+  --muted: 47.9 92.3% 54.1%;
+  --muted-foreground: 210 40% 98%;
+  --accent: 47.9 92.3% 54.1%;
+  --accent-foreground: 210 40% 98%;
+  --border: 47.9 92.3% 54.1%;
+  --input: 47.9 92.3% 54.1%;
+  --ring: 47.9 92.3% 54.1%;
+  --destructive: 0 84.8% 60.2%;
+  --destructive-foreground: 210 40% 98%;
+}
+
+/* Blue Theme */
+[data-theme="blue"] {
+  --background: 210 40% 98%;
+  --foreground: 222.2 47.4% 12.9%;
+  --card: 210 40% 98%;
+  --card-foreground: 222.2 47.4% 12.9%;
+  --popover: 210 40% 98%;
+  --popover-foreground: 222.2 47.4% 12.9%;
+  --primary: 217.2 91.2% 59.8%;
+  --primary-foreground: 222.2 47.4% 12.9%;
+  --secondary: 217 32.6% 17.5%;
+  --secondary-foreground: 210 40% 98%;
+  --muted: 217 32.6% 17.5%;
+  --muted-foreground: 215.20.2% 65.1%;
+  --accent: 217.2 91.2% 59.8%;
+  --accent-foreground: 222.2 47.4% 12.9%;
+  --border: 214 32.1% 91.2%;
+  --input: 214 32.1% 91.2%;
+  --ring: 217.2 91.2% 59.8%;
+  --destructive: 0 84.8% 60.2%;
+  --destructive-foreground: 210 40% 98%;
+}

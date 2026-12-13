@@ -1,0 +1,12 @@
+.env
+.env.local
+.env.*.local
+dist/
+node_modules/
+coverage/
+*.log
+.DS_Store
+data/
+*.db
+*.db-journal
+.next/
