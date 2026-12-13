@@ -23,6 +23,20 @@ export interface QuickAccount {
   handle?: string
 }
 
+export interface KnownChat {
+  id: string
+  /** The numeric chat id, so the bot's own chat can be recognised. */
+  numericId?: string
+  name: string
+  username?: string
+  type?: string
+}
+
+export interface ResolveContext {
+  /** The chats this credential opened before. */
+  knownChats?: KnownChat[]
+}
+
 export interface QuickConnector {
   platform: string
   name: string
@@ -38,8 +52,11 @@ export interface QuickConnector {
    * Checks the credential and returns every account it opens. One Telegram
    * bot token, for example, administers any number of channels and all of
    * them become targets at once.
+   *
+   * The chats that were opened before are handed in, because a provider
+   * hands an update out only once and would otherwise report nothing.
    */
-  resolve(values: Record<string, string>): Promise<QuickAccount[]>
+  resolve(values: Record<string, string>, context?: ResolveContext): Promise<QuickAccount[]>
   /** Posts a message with the credential. */
   publish(values: Record<string, string>, content: string, media: ResolvedMedia[]): Promise<PublishResult>
   /** The field that holds the secret when the connection is stored. */
@@ -127,15 +144,16 @@ const telegram: QuickConnector = {
   guide: 'One bot token opens every channel that bot administers. Add the bot to a channel as an administrator, and it becomes a target here.',
   steps: [
     'Create the bot in @BotFather and copy its token',
-    'Add the bot to your channel as an administrator and post one message there',
+    'Add the bot to your channel as an administrator and post one message there, or write to the bot yourself',
     'Paste the token here and press "Find my channels"',
+    'For a private chat, the number that @userinfobot gives you works as well',
   ],
   docs: 'https://core.telegram.org/bots#botfather',
   fields: [
     { key: 'token', label: 'Bot token', placeholder: '123456789:AAH...', required: true, type: 'password', hint: 'From @BotFather' },
     { key: 'chatId', label: 'Channel or chat (optional)', placeholder: 'leave empty to find every channel', required: false, hint: 'Only needed for a chat the app cannot see yet. A number, an @name, or the link all work.' },
   ],
-  async resolve(values) {
+  async resolve(values, context) {
     const token = requireValue(values, 'token', 'The bot token').replace(/\s+/g, '')
     if (!TELEGRAM_TOKEN_PATTERN.test(token)) {
       throw new PublishError(
@@ -159,7 +177,12 @@ const telegram: QuickConnector = {
     const botId = String(me.result?.id ?? '')
 
     // Every chat the bot has seen is a target: one token, many channels.
-    const chats = await discoverTelegramChats(token)
+    // The ones from before are kept, because telegram hands an update out
+    // only once and the second look would come back empty.
+    const merged = new Map<string, KnownChat>()
+    for (const chat of context?.knownChats ?? []) merged.set(chat.id, chat)
+    for (const chat of await discoverTelegramChats(token)) merged.set(chat.id, chat)
+    const chats = Array.from(merged.values())
 
     // A chat that was pasted by hand is checked and added.
     let pastedTheBot = false
@@ -192,12 +215,12 @@ const telegram: QuickConnector = {
       }
     }
 
-    const targets = chats.filter((chat) => chat.numericId !== botId)
+    const targets = chats.filter((chat) => chat.numericId !== botId && chat.id !== botId)
     if (!targets.length) {
       const botName = me.result?.username ? `@${me.result.username}` : 'the bot'
       if (pastedTheBot) {
         throw new PublishError(
-          `That is the bot itself, so it cannot post to it. Leave the channel field empty and let the app find the chats.`,
+          `${me.result?.username ? `@${me.result.username}` : 'That'} is the bot itself, and a bot cannot post to itself. Pick a chat from the list, or enter the id of a channel where the bot is an administrator.`,
           'bot_itself',
         )
       }

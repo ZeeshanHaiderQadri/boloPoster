@@ -2,7 +2,9 @@ import type { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { ApiError, apiErrorResponse, jsonResponse, readJsonBody } from '@/lib/api'
 import { discoverTelegramChats } from '@/lib/connectors/quick'
+import { knownChats, rememberChats } from '@/lib/discovery'
 import { PublishError } from '@/lib/publish/types'
+import { getWorkspaceUser } from '@/lib/workspace'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -21,7 +23,12 @@ export async function POST(request: NextRequest) {
     if (input.platform !== 'telegram') {
       throw new ApiError('Only Telegram can list its chats for now', 400)
     }
-    const chats = await discoverTelegramChats(input.token)
+    const user = await getWorkspaceUser(request)
+    const found = await discoverTelegramChats(input.token)
+    if (found.length) await rememberChats(user.id, 'telegram', found)
+
+    // What was found before is kept, so the list never empties itself.
+    const chats = await knownChats(user.id, 'telegram')
     return jsonResponse({ chats })
   } catch (error) {
     if (error instanceof PublishError) return apiErrorResponse(new ApiError(error.message, 422))
