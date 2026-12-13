@@ -77,18 +77,20 @@ model SocialAccount {
   @@unique([provider, providerAccountId])
   @@index([provider])
   @@index([userId])
+
+  deliveries PostDelivery[]
 }
 
+/// One master post. A post fans out into one delivery per connected
+/// account it was sent to, so the same content can target several platforms
+/// and each delivery keeps its own publish result.
 model Post {
   id          String    @id @default(cuid())
   userId      String
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   projectId   String?
   project     Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  scheduleId  String?   @unique
-  schedule    Schedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
   content     String
-  platform    String
   status      String    @default("DRAFT")
   mediaUrls   String    @default("[]")
   publishedAt DateTime?
@@ -96,23 +98,49 @@ model Post {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
+  deliveries PostDelivery[]
+  schedule   Schedule?
+
   @@index([status])
-  @@index([platform])
   @@index([projectId])
+  @@index([userId])
+}
+
+/// The publish attempt of one post against one connected account.
+model PostDelivery {
+  id              String        @id @default(cuid())
+  postId          String
+  post            Post          @relation(fields: [postId], references: [id], onDelete: Cascade)
+  socialAccountId String
+  socialAccount   SocialAccount @relation(fields: [socialAccountId], references: [id], onDelete: Cascade)
+  platform        String
+  status          String        @default("PENDING")
+  externalId      String?
+  externalUrl     String?
+  error           String?
+  publishedAt     DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([postId, socialAccountId])
+  @@index([socialAccountId])
+  @@index([status])
 }
 
 model Schedule {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   userId      String
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  postId      String?  @unique
-  post        Post?
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  postId      String?   @unique
+  post        Post?     @relation(fields: [postId], references: [id], onDelete: Cascade)
   scheduledAt DateTime
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  status      String    @default("SCHEDULED")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@index([scheduledAt])
   @@index([userId])
+  @@index([status])
 }
 
 model File {
