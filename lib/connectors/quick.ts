@@ -23,6 +23,20 @@ export interface QuickAccount {
   handle?: string
 }
 
+export interface KnownChat {
+  id: string
+  /** The numeric chat id, so the bot's own chat can be recognised. */
+  numericId?: string
+  name: string
+  username?: string
+  type?: string
+}
+
+export interface ResolveContext {
+  /** The chats this credential opened before. */
+  knownChats?: KnownChat[]
+}
+
 export interface QuickConnector {
   platform: string
   name: string
@@ -38,8 +52,11 @@ export interface QuickConnector {
    * Checks the credential and returns every account it opens. One Telegram
    * bot token, for example, administers any number of channels and all of
    * them become targets at once.
+   *
+   * The chats that were opened before are handed in, because a provider
+   * hands an update out only once and would otherwise report nothing.
    */
-  resolve(values: Record<string, string>): Promise<QuickAccount[]>
+  resolve(values: Record<string, string>, context?: ResolveContext): Promise<QuickAccount[]>
   /** Posts a message with the credential. */
   publish(values: Record<string, string>, content: string, media: ResolvedMedia[]): Promise<PublishResult>
   /** The field that holds the secret when the connection is stored. */
@@ -127,15 +144,16 @@ const telegram: QuickConnector = {
   guide: 'One bot token opens every channel that bot administers. Add the bot to a channel as an administrator, and it becomes a target here.',
   steps: [
     'Create the bot in @BotFather and copy its token',
-    'Add the bot to your channel as an administrator and post one message there',
+    'Add the bot to your channel as an administrator and post one message there, or write to the bot yourself',
     'Paste the token here and press "Find my channels"',
+    'For a private chat, the number that @userinfobot gives you works as well',
   ],
   docs: 'https://core.telegram.org/bots#botfather',
   fields: [
     { key: 'token', label: 'Bot token', placeholder: '123456789:AAH...', required: true, type: 'password', hint: 'From @BotFather' },
     { key: 'chatId', label: 'Channel or chat (optional)', placeholder: 'leave empty to find every channel', required: false, hint: 'Only needed for a chat the app cannot see yet. A number, an @name, or the link all work.' },
   ],
-  async resolve(values) {
+  async resolve(values, context) {
     const token = requireValue(values, 'token', 'The bot token').replace(/\s+/g, '')
     if (!TELEGRAM_TOKEN_PATTERN.test(token)) {
       throw new PublishError(
@@ -159,7 +177,12 @@ const telegram: QuickConnector = {
     const botId = String(me.result?.id ?? '')
 
     // Every chat the bot has seen is a target: one token, many channels.
-    const chats = await discoverTelegramChats(token)
+    // The ones from before are kept, because telegram hands an update out
+    // only once and the second look would come back empty.
+    const merged = new Map<string, KnownChat>()
+    for (const chat of context?.knownChats ?? []) merged.set(chat.id, chat)
+    for (const chat of await discoverTelegramChats(token)) merged.set(chat.id, chat)
+    const chats = Array.from(merged.values())
 
     // A chat that was pasted by hand is checked and added.
     let pastedTheBot = false
@@ -181,6 +204,10 @@ const telegram: QuickConnector = {
       if (String(chat.result?.id ?? '') === botId) {
         pastedTheBot = true
       } else {
+        const access = await checkChatAccess(token, chatId)
+        if (!access.canPost) {
+          throw new PublishError(access.reason, 'not_connected')
+        }
         // A chat that was named by hand wins. Only that one is connected, so
         // nobody gets the channels of the bot they did not ask for.
         const id = chat.result?.username ? `@${chat.result.username}` : String(chat.result.id)
@@ -192,12 +219,12 @@ const telegram: QuickConnector = {
       }
     }
 
-    const targets = chats.filter((chat) => chat.numericId !== botId)
+    const targets = chats.filter((chat) => chat.numericId !== botId && chat.id !== botId)
     if (!targets.length) {
       const botName = me.result?.username ? `@${me.result.username}` : 'the bot'
       if (pastedTheBot) {
         throw new PublishError(
-          `That is the bot itself, so it cannot post to it. Leave the channel field empty and let the app find the chats.`,
+          `${me.result?.username ? `@${me.result.username}` : 'That'} is the bot itself, and a bot cannot post to itself. Pick a chat from the list, or enter the id of a channel where the bot is an administrator.`,
           'bot_itself',
         )
       }
@@ -217,11 +244,29 @@ const telegram: QuickConnector = {
   async publish(values, content) {
     const token = requireValue(values, 'token', 'The bot token').replace(/\s+/g, '')
     const chatId = normaliseTelegramChat(requireValue(values, 'chatId', 'The channel'))
-    const data = await readJson(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text: content, disable_web_page_preview: false }),
-    })
+    let data: any
+    try {
+      data = await readJson(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text: content, disable_web_page_preview: false }),
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (message.includes('not a member of the channel')) {
+        throw new PublishError(
+          'The bot is not in that channel. Add BoloBabu_bot to it as an administrator, then publish again.',
+          'not_connected',
+        )
+      }
+      if (message.includes('bot is not a member')) {
+        throw new PublishError(
+          'The bot is not in that chat. Add it to the group or channel as an administrator, then publish again.',
+          'not_connected',
+        )
+      }
+      throw error
+    }
     if (!data.ok) throw new PublishError('Telegram rejected the message', 'publish_failed')
     return { externalId: String(data.result?.message_id ?? ''), externalUrl: `https://t.me/c/${chatId.replace('-100', '')}/${data.result?.message_id ?? ''}` }
   },
@@ -575,6 +620,97 @@ const dribbble: QuickConnector = {
   secretField: 'accessToken',
 }
 
+export interface AccessCheck {
+  ok: boolean
+  canPost: boolean
+  /** What is wrong, in words a person can act on. */
+  reason: string
+  chatName?: string
+}
+
+/**
+ * Whether the bot may post in a chat.
+ *
+ * A bot that can read a public channel is still not a member of it, and
+ * posting fails with "bot is not a member of the channel chat". Finding
+ * that out before a post is far better than after one.
+ */
+export async function checkChatAccess(token: string, chatId: string): Promise<AccessCheck> {
+  const clean = token.trim().replace(/\s+/g, '')
+  const id = normaliseTelegramChat(chatId)
+
+  let me: any
+  try {
+    me = await readJson(`https://api.telegram.org/bot${clean}/getMe`)
+  } catch {
+    return { ok: false, canPost: false, reason: 'Telegram rejected the bot token.' }
+  }
+  if (!me.ok) return { ok: false, canPost: false, reason: 'Telegram rejected the bot token.' }
+
+  const botName = me.result?.username ? `@${me.result.username}` : 'the bot'
+
+  let chat: any
+  try {
+    chat = await readJson(`https://api.telegram.org/bot${clean}/getChat?chat_id=${encodeURIComponent(id)}`)
+  } catch {
+    chat = null
+  }
+  if (!chat?.ok) {
+    return { ok: false, canPost: false, reason: `Telegram does not know the chat ${id}.` }
+  }
+
+  const chatName = chat.result?.title ?? chat.result?.first_name ?? id
+  const botId = String(me.result?.id ?? '')
+
+  if (String(chat.result?.id ?? '') === botId) {
+    return {
+      ok: false,
+      canPost: false,
+      reason: `${botName} is the bot itself, and a bot cannot post to itself. Pick a channel or a chat.`,
+      chatName,
+    }
+  }
+
+  let member: any = null
+  try {
+    member = await readJson(
+      `https://api.telegram.org/bot${clean}/getChatMember?chat_id=${encodeURIComponent(id)}&user_id=${encodeURIComponent(botId)}`,
+    )
+  } catch {
+    member = null
+  }
+
+  if (!member?.ok) {
+    return {
+      ok: false,
+      canPost: false,
+      reason: `${botName} is not a member of "${chatName}". Add it to the channel as an administrator with the right to post messages.`,
+      chatName,
+    }
+  }
+
+  const status = member.result?.status
+  if (status !== 'administrator' && status !== 'creator') {
+    return {
+      ok: false,
+      canPost: false,
+      reason: `${botName} is only a member of "${chatName}". Give it the administrator right to post messages.`,
+      chatName,
+    }
+  }
+
+  if (member.result?.can_post_messages === false) {
+    return {
+      ok: false,
+      canPost: false,
+      reason: `${botName} may not post in "${chatName}". Turn on the right to post messages.`,
+      chatName,
+    }
+  }
+
+  return { ok: true, canPost: true, reason: `${botName} can post in "${chatName}".`, chatName }
+}
+
 export interface DiscoveredChat {
   id: string
   /** The numeric chat id, so the bot's own chat can be recognised. */
@@ -633,8 +769,19 @@ export async function discoverTelegramChats(token: string): Promise<DiscoveredCh
       numericId: id,
       name: chat.title || chat.first_name || chat.username || id,
       username: chat.username ? `@${chat.username}` : undefined,
-      type: chat.type ?? 'unknown',
+      type: chat.type,
     })
+  }
+
+  // Some updates do not say what kind of chat it is. Telegram knows, so ask.
+  for (const chat of chats.values()) {
+    if (chat.type) continue
+    try {
+      const detail = await readJson(`https://api.telegram.org/bot${clean}/getChat?chat_id=${encodeURIComponent(chat.numericId)}`)
+      if (detail?.ok && detail.result?.type) chat.type = detail.result.type
+    } catch {
+      chat.type = 'unknown'
+    }
   }
   const result = Array.from(chats.values())
   if (result.length) discoveredChats.set(clean, result)

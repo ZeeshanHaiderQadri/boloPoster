@@ -54,6 +54,7 @@ describe('quick connectors', () => {
     const telegram = getQuickConnector('telegram')!
     const mock = mockFetch((url) => {
       if (url.includes('getMe')) return { body: { ok: true, result: { id: 1, username: 'bolobot' } } }
+      if (url.includes('getChatMember')) return { body: { ok: true, result: { status: 'administrator', can_post_messages: true } } }
       if (url.includes('getChat')) return { body: { ok: true, result: { id: -1001, title: 'Bolo news' } } }
       if (url.includes('getUpdates')) return { body: { ok: true, result: [] } }
       return { status: 404, body: {} }
@@ -152,6 +153,9 @@ describe('telegram chat reference', () => {
       if (url.includes('getMe')) {
         return new Response(JSON.stringify({ ok: true, result: { id: 42, username: 'bolobot' } }), { status: 200 })
       }
+      if (url.includes('getChatMember')) {
+        return new Response(JSON.stringify({ ok: true, result: { status: 'administrator', can_post_messages: true } }), { status: 200 })
+      }
       if (url.includes('getUpdates')) {
         return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 })
       }
@@ -178,6 +182,9 @@ describe('telegram chat reference', () => {
       if (url.includes('getMe')) {
         return new Response(JSON.stringify({ ok: true, result: { id: 42, username: 'bolobot' } }), { status: 200 })
       }
+      if (url.includes('getChatMember')) {
+        return new Response(JSON.stringify({ ok: true, result: { status: 'administrator', can_post_messages: true } }), { status: 200 })
+      }
       return new Response(JSON.stringify({ ok: true, result: { id: -1001, title: 'Bolo news' } }), { status: 200 })
     }) as typeof fetch
 
@@ -186,7 +193,7 @@ describe('telegram chat reference', () => {
         await telegram.resolve({ token: TEST_TOKEN, chatId: reference })
       }
       const chats = seen.filter((url) => url.includes('getChat'))
-      assert.equal(chats.length, 3)
+      assert.ok(chats.length >= 3, 'every reference is looked up')
       for (const url of chats) assert.ok(url.includes('chat_id=%40bolo_news'), url)
     } finally {
       globalThis.fetch = original
@@ -200,6 +207,9 @@ describe('telegram chat reference', () => {
       const url = String(input)
       if (url.includes('getMe')) {
         return new Response(JSON.stringify({ ok: true, result: { id: 42, username: 'bolobot' } }), { status: 200 })
+      }
+      if (url.includes('getChatMember')) {
+        return new Response(JSON.stringify({ ok: true, result: { status: 'administrator', can_post_messages: true } }), { status: 200 })
       }
       if (url.includes('getUpdates')) {
         return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 })
@@ -248,6 +258,9 @@ describe('telegram token', () => {
       seen.push(url)
       if (url.includes('getMe')) {
         return new Response(JSON.stringify({ ok: true, result: { id: 42, username: 'bolobot' } }), { status: 200 })
+      }
+      if (url.includes('getChatMember')) {
+        return new Response(JSON.stringify({ ok: true, result: { status: 'administrator', can_post_messages: true } }), { status: 200 })
       }
       if (url.includes('getUpdates')) {
         return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 })
@@ -313,6 +326,9 @@ describe('one credential, many targets', () => {
       if (url.includes('getMe')) {
         return new Response(JSON.stringify({ ok: true, result: { id: 42, username: 'bolobot' } }), { status: 200 })
       }
+      if (url.includes('getChatMember')) {
+        return new Response(JSON.stringify({ ok: true, result: { status: 'administrator', can_post_messages: true } }), { status: 200 })
+      }
       if (url.includes('getUpdates')) {
         return new Response(
           JSON.stringify({
@@ -347,6 +363,9 @@ describe('telegram when the bot knows no chat', () => {
       const url = String(input)
       if (url.includes('getMe')) {
         return new Response(JSON.stringify({ ok: true, result: { id: 9015771369, username: 'BoloBabu_bot' } }), { status: 200 })
+      }
+      if (url.includes('getChatMember')) {
+        return new Response(JSON.stringify({ ok: true, result: { status: 'administrator', can_post_messages: true } }), { status: 200 })
       }
       if (url.includes('getUpdates')) {
         return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 })
@@ -383,6 +402,9 @@ describe('which chats a token opens', () => {
       const url = String(input)
       if (url.includes('getMe')) {
         return new Response(JSON.stringify({ ok: true, result: { id: 42, username: 'BoloBabu_bot' } }), { status: 200 })
+      }
+      if (url.includes('getChatMember')) {
+        return new Response(JSON.stringify({ ok: true, result: { status: 'administrator', can_post_messages: true } }), { status: 200 })
       }
       if (url.includes('getUpdates')) {
         return new Response(JSON.stringify(twoChats), { status: 200 })

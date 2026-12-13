@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { apiErrorResponse, jsonResponse, readJsonBody } from '@/lib/api'
 import { getProviderContext } from '@/lib/ai/context'
 import { generateImage, generateText } from '@/lib/ai/generate'
+import { looksLikeReasoning, stripReasoning } from '@/lib/ai/clean'
 import { buildSystemPrompt, buildUserPrompt } from '@/lib/ai/prompts'
 import { PLATFORM_CATALOG } from '@/lib/platform-catalog'
 import { getWorkspaceUser } from '@/lib/workspace'
@@ -49,14 +50,32 @@ export async function POST(request: NextRequest) {
       input.platforms.map(async (platformId) => {
         const platform = catalogById.get(platformId)
         try {
-          const content = await generateText({
+          const system = buildSystemPrompt(platform)
+          const prompt = buildUserPrompt(input.prompt, platform, { tone: input.tone, keywords: input.keywords })
+          const first = await generateText({
             modelId: input.model,
-            prompt: buildUserPrompt(input.prompt, platform, { tone: input.tone, keywords: input.keywords }),
-            system: buildSystemPrompt(platform),
+            prompt,
+            system,
             maxTokens: 800,
             context,
           })
-          return { platform: platformId, content }
+
+          const cleaned = stripReasoning(first)
+          if (!looksLikeReasoning(cleaned)) {
+            return { platform: platformId, content: cleaned }
+          }
+
+          // The model handed over its planning instead of the post. Ask again
+          // with a shorter request, and give up gracefully if it happens twice.
+          const second = await generateText({
+            modelId: input.model,
+            prompt: `${prompt}\n\nWrite the post now. Output the post and nothing else.`,
+            system: `${system} Output the post only.`,
+            maxTokens: 800,
+            context,
+          })
+          const retried = stripReasoning(second)
+          return { platform: platformId, content: retried || cleaned }
         } catch (error) {
           return {
             platform: platformId,

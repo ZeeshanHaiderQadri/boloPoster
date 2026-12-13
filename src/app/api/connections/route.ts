@@ -2,6 +2,7 @@ import type { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { ApiError, apiErrorResponse, jsonResponse, readJsonBody } from '@/lib/api'
 import { getQuickConnector, QUICK_CONNECTORS } from '@/lib/connectors/quick'
+import { knownChats, rememberChats } from '@/lib/discovery'
 import { PublishError } from '@/lib/publish/types'
 import { prisma } from '@/lib/prisma'
 import { getWorkspaceUser } from '@/lib/workspace'
@@ -49,7 +50,8 @@ export async function POST(request: NextRequest) {
 
     let accounts
     try {
-      accounts = await connector.resolve(input.values)
+      const known = await knownChats(user.id, connector.platform)
+      accounts = await connector.resolve(input.values, { knownChats: known })
     } catch (error) {
       // The reason the platform gave is the answer the user needs.
       if (error instanceof PublishError) throw new ApiError(error.message, 422, error.code)
@@ -66,6 +68,16 @@ export async function POST(request: NextRequest) {
 
     // One credential can open several accounts. A bot that administers three
     // channels becomes three targets at once.
+    await rememberChats(
+      user.id,
+      connector.platform,
+      accounts.map((account) => ({
+        id: account.providerAccountId,
+        name: account.name ?? account.providerAccountId,
+        username: account.handle,
+      })),
+    )
+
     const connections = []
     for (const account of accounts) {
       const connection = await prisma.socialAccount.upsert({
