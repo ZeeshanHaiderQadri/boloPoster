@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
       accounts = await connector.resolve(input.values)
     } catch (error) {
       // The reason the platform gave is the answer the user needs.
-      if (error instanceof PublishError) throw new ApiError(error.message, 422)
+      if (error instanceof PublishError) throw new ApiError(error.message, 422, error.code)
       throw error
     }
     const secret = input.values[connector.secretField]?.trim()

@@ -284,11 +284,11 @@ export default function ConnectionsPage() {
   }
 
   /** Asks the platform which chats the account can already reach. */
-  async function discoverChats() {
+  async function discoverChats(quiet = false) {
     if (!setupPlatform) return
     const token = draft.values[connectorOf(setupPlatform.id)?.fields.find((field) => field.type === 'password')?.key ?? 'token'] ?? ''
     if (!token.trim()) {
-      setSetupError('Fill in the credential first, then look for the chats.')
+      if (!quiet) setSetupError('Fill in the credential first, then look for the chats.')
       return
     }
     setDiscovering(true)
@@ -300,9 +300,15 @@ export default function ConnectionsPage() {
       })
       if (!response.ok) throw new Error(await readError(response))
       const data = await response.json()
-      if (data.chats?.length) setDiscoveredChats(data.chats)
-      if (!data.chats?.length && !discoveredChats.length) {
-        setSetupError('The bot has not received anything yet. Open the bot in Telegram and send it any message, or post in the channel with the bot as an administrator, then press this again.')
+      if (data.chats?.length) {
+        setDiscoveredChats(data.chats)
+        setSetupError('')
+        if (!draft.values.chatId) {
+          const first = data.chats[0]
+          updateDraftValue('chatId', first.id)
+        }
+      } else if (!discoveredChats.length && !quiet) {
+        setSetupError('No chats yet. Open the bot in Telegram and send it any message, or post in a channel where it is an administrator, then try again.')
       }
     } catch (discoverError) {
       const message = discoverError instanceof Error ? discoverError.message : 'The chats could not be read.'
@@ -324,7 +330,12 @@ export default function ConnectionsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ platform: setupPlatform.id, values: draft.values }),
       })
-      if (!response.ok) throw new Error(await readError(response))
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}))
+        const error = new Error(body.error || 'The connection could not be completed.') as Error & { code?: string }
+        error.code = body.code
+        throw error
+      }
       const data = await response.json()
       const count = data.count ?? data.connections?.length ?? 1
       toast.success(
@@ -343,6 +354,10 @@ export default function ConnectionsPage() {
       const message = connectError instanceof Error ? connectError.message : 'The connection could not be completed.'
       setSetupError(message)
       toast.error(message)
+      // The field held the bot itself. Empty it so the next attempt finds
+      // the chats instead of failing on the same number again.
+      const code = (connectError as { code?: string } | undefined)?.code
+      if (code === 'bot_itself') updateDraftValue('chatId', '')
     } finally {
       setSaving(false)
     }
@@ -571,19 +586,30 @@ export default function ConnectionsPage() {
                 </div>
 
                 <div className="space-y-4">
-                  {setupConnector.fields.map((field) => (
-                    <div key={field.key}>
-                      <label className="text-[11px] font-medium uppercase tracking-wider text-white/35">{field.label}</label>
-                      <input
-                        type={field.type === 'password' ? 'password' : 'text'}
-                        value={draft.values[field.key] ?? ''}
-                        onChange={(event) => updateDraftValue(field.key, event.target.value)}
-                        placeholder={field.placeholder}
-                        className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 p-3 text-[13px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]"
-                      />
-                      {field.hint && <p className="mt-1 text-[11px] text-white/30">{field.hint}</p>}
-                    </div>
-                  ))}
+                  {setupConnector.fields.map((field) => {
+                    const isTheChannelField = field.key === 'chatId'
+                    const input = (
+                      <div key={field.key}>
+                        <label className="text-[11px] font-medium uppercase tracking-wider text-white/35">{field.label}</label>
+                        <input
+                          type={field.type === 'password' ? 'password' : 'text'}
+                          value={draft.values[field.key] ?? ''}
+                          onChange={(event) => updateDraftValue(field.key, event.target.value)}
+                          onBlur={isTheChannelField ? undefined : () => void discoverChats(true)}
+                          placeholder={field.placeholder}
+                          className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 p-3 text-[13px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]"
+                        />
+                        {field.hint && <p className="mt-1 text-[11px] text-white/30">{field.hint}</p>}
+                      </div>
+                    )
+                    if (!isTheChannelField) return input
+                    return (
+                      <details key={field.key} className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                        <summary className="cursor-pointer text-[12px] text-white/55">{field.label}</summary>
+                        <div className="mt-3">{input}</div>
+                      </details>
+                    )
+                  })}
                 </div>
 
                 {setupPlatform.id === 'telegram' && (
@@ -592,7 +618,7 @@ export default function ConnectionsPage() {
                       type="button"
                       onClick={() => void discoverChats()}
                       disabled={discovering}
-                      className="inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 py-1.5 text-[12px] text-white/70 hover:bg-white/10 disabled:opacity-50"
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#00d4aa]/15 border border-[#00d4aa]/30 px-3 py-1.5 text-[12px] font-medium text-[#75e7c6] hover:bg-[#00d4aa]/25 disabled:opacity-50"
                     >
                       {discovering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
                       Find my channels

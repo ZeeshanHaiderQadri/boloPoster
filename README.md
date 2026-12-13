@@ -148,6 +148,12 @@ DEV.to, Lemmy, Hashnode and Dribbble have no OAuth app for the user to
 create. For those, the user copies one credential from the platform and pastes
 it into the form. Bolo Poster checks it with the platform before it is stored.
 
+One credential can open several accounts. A Telegram bot token, for example,
+opens every channel that bot administers, and each of them becomes a target of
+its own, so a single post can go to many channels at once. The dialog finds
+those chats by itself: paste the token, and the app asks Telegram which chats
+the bot has been added to.
+
 **Not built yet.** The rest of the catalog is listed so the plan is visible.
 
 ## Publishing

@@ -338,3 +338,32 @@ describe('one credential, many targets', () => {
     }
   })
 })
+
+describe('telegram when the bot knows no chat', () => {
+  it('names the bot and says what to do next', async () => {
+    const telegram = getQuickConnector('telegram')!
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL) => {
+      const url = String(input)
+      if (url.includes('getMe')) {
+        return new Response(JSON.stringify({ ok: true, result: { id: 9015771369, username: 'BoloBabu_bot' } }), { status: 200 })
+      }
+      if (url.includes('getUpdates')) {
+        return new Response(JSON.stringify({ ok: true, result: [] }), { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    }) as typeof fetch
+
+    try {
+      await assert.rejects(
+        () => telegram.resolve({ token: '9015771369:AAHemptybot0000000000000000000000' }),
+        (error: unknown) =>
+          error instanceof Error &&
+          error.message.includes('@BoloBabu_bot') &&
+          error.message.includes('has not received anything yet'),
+      )
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+})

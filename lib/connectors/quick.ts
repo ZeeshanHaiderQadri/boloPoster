@@ -197,15 +197,16 @@ const telegram: QuickConnector = {
 
     const targets = chats.filter((chat) => chat.numericId !== botId)
     if (!targets.length) {
+      const botName = me.result?.username ? `@${me.result.username}` : 'the bot'
       if (pastedTheBot) {
         throw new PublishError(
-          'That is the bot itself. Pick a channel the bot administers, or a chat you have written to it.',
-          'publish_failed',
+          `That is the bot itself, so it cannot post to it. Leave the channel field empty and let the app find the chats.`,
+          'bot_itself',
         )
       }
       throw new PublishError(
-        'The bot has not received anything yet. Open the bot in Telegram and send it any message, or post in the channel with the bot as an administrator, then press the button again.',
-        'publish_failed',
+        `${botName} has not received anything yet. Send it any message in Telegram, or post in a channel where it is an administrator, then press "Find my channels" again.`,
+        'no_chats',
       )
     }
 
