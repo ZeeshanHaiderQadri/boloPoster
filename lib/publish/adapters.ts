@@ -1,7 +1,7 @@
 import { QUICK_CONNECTORS } from '../connectors/quick'
-import { getOAuthClientConfig } from '../oauth/client'
 import { getProvider } from '../oauth/providers'
 import { providerFetch } from './http'
+import { resolveInstagramToken } from './instagram'
 import { isVideo, requireBinaryMedia, requirePublicMedia } from './media'
 import {
   PublishError,
@@ -185,21 +185,6 @@ const facebook: PublishAdapter = async (account, request): Promise<PublishResult
  * Instagram scoped token. The stored credential is the Page token, so the
  * scoped token is requested first and the stored one is used as a fallback.
  */
-async function resolveInstagramToken(account: PublishAccount): Promise<string> {
-  try {
-    const config = getOAuthClientConfig('instagram')
-    const url = new URL('https://graph.instagram.com/access_token')
-    url.searchParams.set('grant_type', 'ig_exchange_token')
-    url.searchParams.set('client_secret', config.clientSecret)
-    url.searchParams.set('access_token', account.accessToken)
-    const { data } = await providerFetch<{ access_token?: string }>(url.toString(), { platform: 'Instagram' })
-    if (data?.access_token) return data.access_token
-  } catch {
-    // The stored Page token still works for the Instagram Graph endpoints.
-  }
-  return account.accessToken
-}
-
 const instagram: PublishAdapter = async (account, request): Promise<PublishResult> => {
   const media = request.media[0]
   if (!media) throw new PublishError('Instagram posts need an image or a video.', 'invalid_content')
@@ -273,9 +258,14 @@ const tiktok: PublishAdapter = async (account, request): Promise<PublishResult> 
   const publishId = initiated.data?.data?.publish_id
   if (!publishId) throw new PublishError('TikTok did not accept the upload.', 'publish_failed')
 
+  // The id of the published video is what the numbers of the post are read
+  // with later, so it is picked up here rather than guessed from the link.
+  let videoId: string | null = null
   for (let attempt = 0; attempt < 5; attempt += 1) {
     await sleep(1500)
-    const { data } = await providerFetch<{ data?: { status?: string } }>(
+    const { data } = await providerFetch<{
+      data?: { status?: string; publicaly_available_post_id?: string[] }
+    }>(
       'https://open.tiktokapis.com/v2/post/publish/status/fetch/',
       {
         platform: 'TikTok',
@@ -286,11 +276,20 @@ const tiktok: PublishAdapter = async (account, request): Promise<PublishResult> 
       },
     )
     const status = data.data?.status
-    if (status === 'PUBLISH_COMPLETE') return { externalId: publishId }
+    const postId = data.data?.publicaly_available_post_id?.[0]
+    if (postId) videoId = postId
+
+    if (status === 'PUBLISH_COMPLETE' && videoId) {
+      const handle = account.accountHandle?.replace(/^@/, '')
+      return {
+        externalId: videoId,
+        externalUrl: handle ? `https://www.tiktok.com/@${handle}/video/${videoId}` : undefined,
+      }
+    }
     if (status === 'FAILED') throw new PublishError('TikTok could not publish this video.', 'publish_failed')
   }
 
-  return { externalId: publishId }
+  return { externalId: videoId ?? publishId }
 }
 
 const youtube: PublishAdapter = async (account, request): Promise<PublishResult> => {
