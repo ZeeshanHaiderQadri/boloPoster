@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict'
+import { afterEach, describe, it } from 'node:test'
+import { isQuickConnector, QUICK_CONNECTORS, getQuickConnector } from '../lib/connectors/quick'
+import { PROVIDERS } from '../lib/oauth/providers'
+import { getPublishAdapter } from '../lib/publish/adapters'
+
+interface Recorded {
+  url: string
+  init: RequestInit
+}
+
+function mockFetch(handler: (url: string, init: RequestInit) => { status?: number; body?: unknown }) {
+  const calls: Recorded[] = []
+  const original = globalThis.fetch
+  globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), init: init ?? {} })
+    const result = handler(String(input), init ?? {})
+    const text = result.body === undefined ? '' : JSON.stringify(result.body)
+    return new Response(text, {
+      status: result.status ?? 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }) as typeof fetch
+  return { calls, restore: () => { globalThis.fetch = original } }
+}
+
+afterEach(() => {
+  // nothing to clean, the fetch mock is restored per test
+})
+
+describe('quick connectors', () => {
+  it('covers the platforms that are connected with a credential', () => {
+    for (const platform of ['telegram', 'discord', 'bluesky', 'mastodon', 'wordpress', 'devto', 'lemmy', 'hashnode', 'dribbble']) {
+      assert.ok(isQuickConnector(platform), `${platform} has no credential connector`)
+    }
+  })
+
+  it('tells the user what to get and where', () => {
+    for (const connector of QUICK_CONNECTORS) {
+      assert.ok(connector.requirement.length > 0, `${connector.platform} has no requirement`)
+      assert.ok(connector.guide.length > 0, `${connector.platform} has no guide`)
+      assert.ok(connector.fields.length > 0, `${connector.platform} has no fields`)
+      assert.ok(connector.secretField, `${connector.platform} has no secret field`)
+      for (const field of connector.fields) {
+        assert.ok(field.key.length > 0)
+        assert.ok(field.label.length > 0)
+      }
+    }
+  })
+
+  it('checks the credential with the platform before it is stored', async () => {
+    const telegram = getQuickConnector('telegram')!
+    const mock = mockFetch((url) => {
+      if (url.includes('getMe')) return { body: { ok: true, result: { id: 1, username: 'bolobot' } } }
+      if (url.includes('getChat')) return { body: { ok: true, result: { id: -1001, title: 'Bolo news' } } }
+      return { status: 404, body: {} }
+    })
+    try {
+      const account = await telegram.verify({ token: 'bot-token', chatId: '-1001' })
+      assert.equal(account.providerAccountId, '-1001')
+      assert.equal(account.name, 'Bolo news')
+    } finally {
+      mock.restore()
+    }
+  })
+
+  it('reports a wrong credential instead of storing it', async () => {
+    const devto = getQuickConnector('devto')!
+    const mock = mockFetch(() => ({ status: 401, body: { error: 'Unauthorized' } }))
+    try {
+      await assert.rejects(
+        () => devto.verify({ apiKey: 'wrong' }),
+        (error: unknown) => error instanceof Error && /Unauthorized/i.test(error.message),
+      )
+    } finally {
+      mock.restore()
+    }
+  })
+
+  it('posts with the stored credential', async () => {
+    const devto = getQuickConnector('devto')!
+    const mock = mockFetch((url) => {
+      if (url.includes('/users/me')) return { body: { id: 7, username: 'bolo', name: 'Bolo' } }
+      if (url.includes('/articles')) return { body: { id: 99, url: 'https://dev.to/bolo/post' } }
+      return { status: 404, body: {} }
+    })
+    try {
+      const account = await devto.verify({ apiKey: 'key' })
+      assert.equal(account.handle, '@bolo')
+
+      const published = await devto.publish({ apiKey: 'key' }, 'Hello DEV', [])
+      assert.equal(published.externalUrl, 'https://dev.to/bolo/post')
+      const body = JSON.parse(mock.calls[1].init.body as string)
+      assert.equal(body.body_markdown, 'Hello DEV')
+      assert.equal(body.published, true)
+    } finally {
+      mock.restore()
+    }
+  })
+
+  it('publishes through the same adapter the studio uses', async () => {
+    const telegram = getQuickConnector('telegram')!
+    const mock = mockFetch(() => ({ body: { ok: true, result: { message_id: 55 } } }))
+    try {
+      const result = await getPublishAdapter('telegram')!(
+        {
+          id: 'a1',
+          provider: 'telegram',
+          providerAccountId: '-1001',
+          accountName: 'Bolo news',
+          accountHandle: null,
+          accessToken: 'bot-token',
+          refreshToken: null,
+          expiresAt: null,
+          tokenContext: 'key',
+          pageId: null,
+          config: {},
+        },
+        { content: 'Hello Telegram', media: [] },
+      )
+      assert.equal(result.externalId, '55')
+      const body = JSON.parse(mock.calls[0].init.body as string)
+      assert.equal(body.chat_id, '-1001')
+      assert.equal(body.text, 'Hello Telegram')
+    } finally {
+      mock.restore()
+    }
+  })
+})
+
+describe('provider setup', () => {
+  it('tells the owner where to create the app for every provider', () => {
+    for (const provider of PROVIDERS) {
+      assert.ok(provider.consoleUrl.startsWith('https://'), `${provider.id} has no console url`)
+      assert.ok(provider.guide.length > 20, `${provider.id} has no guide`)
+    }
+  })
+})

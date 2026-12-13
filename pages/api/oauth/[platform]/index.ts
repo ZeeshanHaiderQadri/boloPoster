@@ -1,16 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import type { NextApiRequest, NextApiResponse } from 'next'
+import { resolveProviderCredentials } from '../../../../lib/oauth/credentials'
 import {
   createPkcePair,
   generateAuthorizationUrl,
   getAppOrigin,
   getOAuthClientConfig,
-  getPlatformConfigurationStatus,
   OAUTH_STATE_COOKIE,
   OAUTH_STATE_MAX_AGE_SECONDS,
   oauthCookieOptions,
   serializeOAuthState,
 } from '../../../../lib/oauth/client'
+import { getProvider } from '../../../../lib/oauth/providers'
 import { platformSchema, sanitizeReturnTo } from '../../../../lib/validation'
 
 function redirect(res: NextApiResponse, location: string): void {
@@ -26,17 +27,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const parsedPlatform = platformSchema.safeParse(req.query.platform)
   if (!parsedPlatform.success) return res.status(400).json({ error: 'Invalid platform' })
   const platform = parsedPlatform.data
-  const status = getPlatformConfigurationStatus(platform)
-  if (!status.supported) {
+  if (!getProvider(platform)) {
     return redirect(res, `/connections?error=unknown_platform&platform=${encodeURIComponent(platform)}`)
   }
-  if (!status.configured) {
+
+  const credentials = await resolveProviderCredentials(platform)
+  if (!credentials) {
     return redirect(res, `/connections?error=not_configured&platform=${encodeURIComponent(platform)}`)
   }
 
   try {
     const origin = getAppOrigin(req)
-    const config = getOAuthClientConfig(platform, origin)
+    const config = getOAuthClientConfig(platform, origin, credentials)
     const state = randomUUID()
     const pkce = config.supportsPkce ? createPkcePair() : null
     const authorizationUrl = generateAuthorizationUrl(platform, {

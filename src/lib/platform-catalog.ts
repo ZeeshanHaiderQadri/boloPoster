@@ -71,6 +71,7 @@ const BASE_CATALOG: PlatformDefinition[] = [
   platform('mastodon', 'Mastodon', 'MA', '#6364ff', 4, 'Toots, boosts, polls, lists, and filters.', '500 characters · 4 media', ['MASTODON_CLIENT_ID', 'MASTODON_CLIENT_SECRET']),
   platform('bluesky', 'Bluesky', 'BS', '#0085ff', 4, 'Posts, replies, quotes, follows, and labels.', '300 characters · 4 images', ['BLUESKY_CLIENT_ID', 'BLUESKY_CLIENT_SECRET']),
   platform('nostr', 'Nostr', 'NS', '#7c3aed', 4, 'Notes, relays, zaps, and communities.', 'Unlimited · decentralized', ['NOSTR_CLIENT_ID', 'NOSTR_CLIENT_SECRET']),
+  platform('lemmy', 'Lemmy', 'LM', '#14854f', 5, 'Posts, communities, and federated discussion.', 'Unlimited · markdown', ['LEMMY_CLIENT_ID', 'LEMMY_CLIENT_SECRET']),
   platform('lens', 'Lens', 'LE', '#abfe2c', 4, 'Decentralized posts, mirrors, and publications.', 'Provider-approved content', ['LENS_CLIENT_ID', 'LENS_CLIENT_SECRET']),
   platform('minds', 'Minds', 'MI', '#fed12f', 4, 'Posts, channels, groups, and boosts.', 'Provider-approved content', ['MINDS_CLIENT_ID', 'MINDS_CLIENT_SECRET']),
   platform('tumblr', 'Tumblr', 'TU', '#36465d', 4, 'Posts, blogs, reblogs, and multimedia.', 'Provider-approved content', ['TUMBLR_CLIENT_ID', 'TUMBLR_CLIENT_SECRET']),

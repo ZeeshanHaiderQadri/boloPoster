@@ -92,6 +92,8 @@ model SocialAccount {
   tokenContext      String   @default("user")
   /// Facebook Page that backs a page or Instagram account.
   pageId            String?
+  /// Settings of the connector, for example the instance or the channel.
+  config            String   @default("{}")
   scope             String?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
@@ -101,6 +103,22 @@ model SocialAccount {
   @@index([userId])
 
   deliveries PostDelivery[]
+}
+
+
+/// The OAuth app of a provider, set up once by whoever runs the workspace.
+///
+/// After this exists, every user of the workspace connects with one click
+/// and the provider opens its own sign in page.
+model ProviderCredential {
+  id           String   @id @default(cuid())
+  provider     String   @unique
+  clientId     String
+  clientSecret String
+  redirectUri  String?
+  enabled      Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 }
 
 /// One master post. A post fans out into one delivery per connected

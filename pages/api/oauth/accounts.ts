@@ -1,6 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
 import { z } from 'zod'
-import { listPlatformConfigurationStatuses } from '../../../lib/oauth/client'
+import { isQuickConnector } from '../../../lib/connectors/quick'
+import { listProviderCredentialStates } from '../../../lib/oauth/credentials'
+import { PROVIDERS } from '../../../lib/oauth/providers'
 import { prisma } from '../../../lib/prisma'
 import { resourceIdSchema } from '../../../lib/validation'
 import { getWorkspaceUser } from '../../../lib/workspace'
@@ -34,6 +36,40 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         select: accountSelect,
         orderBy: { createdAt: 'desc' },
       })
+
+      const states = await listProviderCredentialStates()
+      const stateByProvider = new Map(states.map((state) => [state.provider, state]))
+      const catalogIds = PLATFORM_CATALOG.map((platform) => platform.id)
+
+      const platforms: Record<string, { supported: boolean; configured: boolean; connectionType: string }> = {}
+      for (const platform of catalogIds) {
+        const state = stateByProvider.get(platform)
+        const connectionType = isQuickConnector(platform)
+          ? 'token'
+          : state?.supported
+            ? 'oauth'
+            : 'catalog'
+        platforms[platform] = {
+          supported: Boolean(state?.supported) || isQuickConnector(platform),
+          configured: connectionType === 'token' ? true : Boolean(state?.configured),
+          connectionType,
+        }
+      }
+
+      const providers = PROVIDERS.map((provider) => {
+        const state = stateByProvider.get(provider.id)
+        return {
+          id: provider.id,
+          name: provider.name,
+          configured: Boolean(state?.configured),
+          source: state?.source ?? null,
+          consoleUrl: provider.consoleUrl,
+          guide: provider.guide,
+          scopes: provider.scopes,
+          redirectUri: state?.redirectUri ?? null,
+        }
+      })
+
       return res.status(200).json({
         accounts: accounts.map((account) => ({
           id: account.id,
@@ -47,7 +83,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           createdAt: account.createdAt.toISOString(),
           updatedAt: account.updatedAt.toISOString(),
         })),
-        platforms: listPlatformConfigurationStatuses(PLATFORM_CATALOG.map((platform) => platform.id)),
+        platforms,
+        providers,
       })
     }
 

@@ -143,16 +143,20 @@ export function listPlatformConfigurationStatuses(catalog: string[] = [...OAUTH_
   return Object.fromEntries(catalog.map((platform) => [platform, getPlatformConfigurationStatus(platform)]))
 }
 
-export function getOAuthClientConfig(platform: string, origin = getAppOrigin()): OAuthClientConfig {
+export function getOAuthClientConfig(
+  platform: string,
+  origin = getAppOrigin(),
+  credentials?: { clientId: string; clientSecret: string; redirectUri?: string },
+): OAuthClientConfig {
   const normalized = platformSchema.parse(platform.toLocaleLowerCase()) as OAuthPlatformId
   const definition = getProvider(normalized)
   if (!definition) throw new Error('Unknown platform')
 
-  const clientId = readFirstEnv(definition.clientIdEnv)
-  const clientSecret = process.env[definition.clientSecretEnv]?.trim() ?? ''
+  const clientId = credentials?.clientId ?? readFirstEnv(definition.clientIdEnv)
+  const clientSecret = credentials?.clientSecret ?? process.env[definition.clientSecretEnv]?.trim() ?? ''
   if (!clientId || !clientSecret) throw new Error('Platform is not configured')
 
-  const configuredRedirect = process.env[definition.redirectUriEnv]?.trim()
+  const configuredRedirect = credentials?.redirectUri ?? process.env[definition.redirectUriEnv]?.trim()
   const redirectUri = configuredRedirect
     ? parseHttpUrl(configuredRedirect).toString()
     : `${origin}/api/oauth/${normalized}/callback`

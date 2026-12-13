@@ -7,6 +7,7 @@ import {
   oauthCookieOptions,
   parseOAuthState,
 } from '../../../../lib/oauth/client'
+import { resolveProviderCredentials } from '../../../../lib/oauth/credentials'
 import {
   exchangeCodeForTokens,
   exchangeLongLivedToken,
@@ -93,7 +94,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   try {
     const origin = getAppOrigin(req)
-    const config = getOAuthClientConfig(platform, origin)
+    const credentials = await resolveProviderCredentials(platform)
+    if (!credentials) {
+      return connectionsError(res, platform, 'not_configured')
+    }
+    const config = getOAuthClientConfig(platform, origin, credentials)
     if (config.supportsPkce && !state.codeVerifier) {
       return connectionsError(res, platform, 'invalid_state')
     }
@@ -102,6 +107,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       origin,
       redirectUri: config.redirectUri,
       codeVerifier: state.codeVerifier,
+      clientId: credentials.clientId,
+      clientSecret: credentials.clientSecret,
     })
 
     // Facebook, Instagram and Threads hand out one hour tokens unless they

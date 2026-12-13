@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { OAUTH_PLATFORM_IDS } from '../lib/oauth/providers'
+import { isQuickConnector, QUICK_CONNECTORS } from '../lib/connectors/quick'
 import { getPublishAdapter, PUBLISH_ADAPTERS } from '../lib/publish/adapters'
 import { providerFetch } from '../lib/publish/http'
 import { guessMimeType, isPublicUrl, requireBinaryMedia, requirePublicMedia } from '../lib/publish/media'
@@ -65,6 +66,7 @@ function account(overrides: Partial<PublishAccount> = {}): PublishAccount {
     expiresAt: null,
     tokenContext: 'user',
     pageId: null,
+    config: {},
     ...overrides,
   }
 }
@@ -90,7 +92,14 @@ describe('publish registry', () => {
 
   it('does not carry adapters for platforms that cannot be connected', () => {
     for (const platform of Object.keys(PUBLISH_ADAPTERS)) {
-      assert.ok(OAUTH_PLATFORM_IDS.has(platform), `${platform} is not connectable`)
+      const connectable = OAUTH_PLATFORM_IDS.has(platform) || isQuickConnector(platform)
+      assert.ok(connectable, `${platform} is not connectable`)
+    }
+  })
+
+  it('gives every quick connector a publish adapter', () => {
+    for (const connector of QUICK_CONNECTORS) {
+      assert.ok(getPublishAdapter(connector.platform), `${connector.platform} has no publish adapter`)
     }
   })
 })

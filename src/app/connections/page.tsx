@@ -11,6 +11,7 @@ import {
   Link2,
   Loader2,
   Lock,
+  Plug,
   Search,
   Settings2,
   ShieldCheck,
@@ -19,7 +20,7 @@ import {
 import { toast } from 'sonner'
 import clsx from 'clsx'
 import { Dialog } from '@/components/ui/dialog'
-import { OAUTH_PLATFORM_IDS, PLATFORM_CATALOG, TIER_LABELS, type PlatformDefinition } from '@/lib/platform-catalog'
+import { PLATFORM_CATALOG, TIER_LABELS, type PlatformDefinition } from '@/lib/platform-catalog'
 
 interface ConnectedAccount {
   id: string
@@ -33,13 +34,42 @@ interface ConnectedAccount {
 interface PlatformState {
   supported: boolean
   configured: boolean
-  connectionType?: string
+  connectionType: 'oauth' | 'token' | 'catalog'
+}
+
+interface ProviderInfo {
+  id: string
+  name: string
+  configured: boolean
+  source: string | null
+  consoleUrl: string
+  guide: string
+  scopes: string[]
+  redirectUri: string | null
+}
+
+interface QuickField {
+  key: string
+  label: string
+  placeholder: string
+  required: boolean
+  type?: string
+  hint?: string
+}
+
+interface QuickConnector {
+  platform: string
+  name: string
+  requirement: string
+  guide: string
+  docs?: string
+  fields: QuickField[]
 }
 
 interface AccountsResponse {
   accounts: ConnectedAccount[]
-  configured?: string[]
   platforms?: Record<string, PlatformState>
+  providers?: ProviderInfo[]
 }
 
 async function readError(response: Response) {
@@ -60,8 +90,9 @@ function formatExpiry(value: string | null) {
 
 export default function ConnectionsPage() {
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([])
-  const [configured, setConfigured] = useState<Set<string>>(new Set())
   const [platformStates, setPlatformStates] = useState<Record<string, PlatformState>>({})
+  const [providers, setProviders] = useState<ProviderInfo[]>([])
+  const [connectors, setConnectors] = useState<QuickConnector[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
@@ -70,20 +101,30 @@ export default function ConnectionsPage() {
   const [disconnectTarget, setDisconnectTarget] = useState<ConnectedAccount | null>(null)
   const [disconnecting, setDisconnecting] = useState(false)
 
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
+  const [quickValues, setQuickValues] = useState<Record<string, string>>({})
+  const [saving, setSaving] = useState(false)
+
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const response = await fetch('/api/oauth/accounts', { cache: 'no-store' })
-      if (!response.ok) throw new Error(await readError(response))
-      const data: AccountsResponse = await response.json()
+      const [accountResponse, connectorResponse] = await Promise.all([
+        fetch('/api/oauth/accounts', { cache: 'no-store' }),
+        fetch('/api/connections', { cache: 'no-store' }),
+      ])
+      if (!accountResponse.ok) throw new Error(await readError(accountResponse))
+
+      const data: AccountsResponse = await accountResponse.json()
       setAccounts(data.accounts || [])
       setPlatformStates(data.platforms || {})
-      const configuredList = data.configured
-        ?? Object.entries(data.platforms || {})
-          .filter(([, value]) => value?.configured)
-          .map(([key]) => key)
-      setConfigured(new Set(configuredList))
+      setProviders(data.providers || [])
+
+      if (connectorResponse.ok) {
+        const connectorData = await connectorResponse.json()
+        setConnectors(connectorData.connectors || [])
+      }
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Could not load connections.')
     } finally {
@@ -106,7 +147,7 @@ export default function ConnectionsPage() {
     const oauthError = params.get('error')
     if (oauthError) {
       const messages: Record<string, string> = {
-        not_configured: 'This provider is not enabled in this workspace yet.',
+        not_configured: 'This provider is not set up in this workspace yet.',
         invalid_state: 'The authorization session expired. Please try connecting again.',
         connection_failed: 'The provider could not complete the authorization. Check the credentials and callback URL.',
         access_denied: 'Authorization was cancelled. No account was connected.',
@@ -132,7 +173,6 @@ export default function ConnectionsPage() {
   }, [search])
 
   const connectedCount = Object.keys(accountsByPlatform).length
-  const readyCount = OAUTH_PLATFORM_IDS.size
 
   const tabs = useMemo(() => {
     const entries: { id: string; label: string; platforms: PlatformDefinition[] }[] = [
@@ -155,12 +195,20 @@ export default function ConnectionsPage() {
   const activeTab = tabs.find((entry) => entry.id === tab) ?? tabs[0]
   const listedPlatforms = activeTab?.platforms ?? []
 
-  function isSupported(platform: PlatformDefinition) {
-    return platformStates[platform.id]?.supported ?? OAUTH_PLATFORM_IDS.has(platform.id)
+  const oauthProviderCount = providers.length
+  const enabledProviderCount = providers.filter((provider) => provider.configured).length
+  const tokenProviderCount = connectors.length
+
+  function stateOf(platform: PlatformDefinition): PlatformState {
+    return platformStates[platform.id] ?? { supported: false, configured: false, connectionType: 'catalog' }
   }
 
-  function isConfigured(platform: PlatformDefinition) {
-    return platformStates[platform.id]?.configured ?? configured.has(platform.id)
+  function providerOf(platformId: string): ProviderInfo | undefined {
+    return providers.find((provider) => provider.id === platformId)
+  }
+
+  function connectorOf(platformId: string): QuickConnector | undefined {
+    return connectors.find((connector) => connector.platform === platformId)
   }
 
   /**
@@ -168,15 +216,66 @@ export default function ConnectionsPage() {
    * provider's site and comes back, so no credentials are ever typed here.
    */
   function connect(platform: PlatformDefinition) {
-    if (!isSupported(platform)) {
-      setSetupPlatform(platform)
+    const state = stateOf(platform)
+    if (state.connectionType === 'oauth' && state.configured) {
+      window.location.assign(`/api/oauth/${platform.id}`)
       return
     }
-    if (!isConfigured(platform)) {
-      setSetupPlatform(platform)
-      return
+    openSetup(platform)
+  }
+
+  function openSetup(platform: PlatformDefinition) {
+    setSetupPlatform(platform)
+    setClientId('')
+    setClientSecret('')
+    setQuickValues({})
+  }
+
+  async function enableProvider() {
+    if (!setupPlatform) return
+    setSaving(true)
+    try {
+      const response = await fetch('/api/providers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: setupPlatform.id,
+          clientId: clientId.trim(),
+          clientSecret: clientSecret.trim(),
+        }),
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      toast.success(`${setupPlatform.name} is ready. Connecting now opens the ${setupPlatform.name} sign in page.`)
+      setSetupPlatform(null)
+      await load()
+    } catch (saveError) {
+      toast.error(saveError instanceof Error ? saveError.message : 'The provider could not be enabled.')
+    } finally {
+      setSaving(false)
     }
-    window.location.assign(`/api/oauth/${platform.id}`)
+  }
+
+  async function connectWithToken() {
+    if (!setupPlatform) return
+    const connector = connectorOf(setupPlatform.id)
+    if (!connector) return
+
+    setSaving(true)
+    try {
+      const response = await fetch('/api/connections', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ platform: setupPlatform.id, values: quickValues }),
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      toast.success(`${setupPlatform.name} connected.`)
+      setSetupPlatform(null)
+      await load()
+    } catch (connectError) {
+      toast.error(connectError instanceof Error ? connectError.message : 'The connection could not be completed.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   async function disconnect() {
@@ -216,6 +315,15 @@ export default function ConnectionsPage() {
       toast.error('Clipboard access is unavailable in this browser.')
     }
   }
+
+  const setupState = setupPlatform ? stateOf(setupPlatform) : null
+  const setupProvider = setupPlatform ? providerOf(setupPlatform.id) : undefined
+  const setupConnector = setupPlatform ? connectorOf(setupPlatform.id) : undefined
+  const setupMode = setupState?.connectionType === 'token'
+    ? 'token'
+    : setupState?.connectionType === 'oauth'
+      ? 'oauth'
+      : 'details'
 
   return (
     <div className="mx-auto max-w-6xl p-4 pt-8 md:p-6 md:pt-10 lg:p-8">
@@ -272,9 +380,9 @@ export default function ConnectionsPage() {
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-white/10 py-3 text-[11px] text-white/40">
-        <span><strong className="font-medium text-white/75">{readyCount}</strong> adapters</span>
-        <span><strong className="font-medium text-white/75">{configured.size}</strong> enabled</span>
-        <span><strong className="font-medium text-white/75">{PLATFORM_CATALOG.length - readyCount}</strong> planned</span>
+        <span><strong className="font-medium text-white/75">{enabledProviderCount}/{oauthProviderCount}</strong> sign in providers ready</span>
+        <span><strong className="font-medium text-white/75">{tokenProviderCount}</strong> connect with a token</span>
+        <span><strong className="font-medium text-white/75">{connectedCount}</strong> connected</span>
       </div>
 
       {loading ? (
@@ -288,8 +396,8 @@ export default function ConnectionsPage() {
           {listedPlatforms.map((platform) => {
             const platformAccounts = accountsByPlatform[platform.id] || []
             const isConnected = platformAccounts.length > 0
-            const supported = isSupported(platform)
-            const isConfiguredNow = isConfigured(platform)
+            const state = stateOf(platform)
+            const connector = connectorOf(platform.id)
             return (
               <article key={platform.id} className="rounded-xl border border-white/10 bg-white/[0.025] p-4 transition-colors hover:border-white/20 md:p-5">
                 <div className="flex flex-col gap-4 md:flex-row md:items-start">
@@ -300,11 +408,13 @@ export default function ConnectionsPage() {
                         <h3 className="text-[14px] font-semibold">{platform.name}</h3>
                         {isConnected
                           ? <span className="inline-flex items-center gap-1 rounded-full border border-[#00d4aa]/25 bg-[#00d4aa]/10 px-2 py-0.5 text-[9px] font-medium uppercase tracking-wide text-[#75e7c9]"><CheckCircle2 className="h-3 w-3" />Connected</span>
-                          : supported && isConfiguredNow
+                          : state.connectionType === 'oauth' && state.configured
                             ? <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[9px] uppercase tracking-wide text-white/35">Ready to connect</span>
-                            : supported
-                              ? <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 text-[9px] uppercase tracking-wide text-amber-300/80">Not enabled</span>
-                              : <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[9px] uppercase tracking-wide text-white/35">Planned</span>}
+                            : state.connectionType === 'token'
+                              ? <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[9px] uppercase tracking-wide text-white/35">Connect with a token</span>
+                              : state.connectionType === 'oauth'
+                                ? <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 text-[9px] uppercase tracking-wide text-amber-300/80">Not set up</span>
+                                : <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[9px] uppercase tracking-wide text-white/35">Planned</span>}
                       </div>
                       <p className="mt-1 text-[12px] leading-5 text-white/45">{platform.description}</p>
                       <p className="mt-1 text-[10px] text-white/25">{platform.limits}</p>
@@ -312,13 +422,18 @@ export default function ConnectionsPage() {
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-2 md:justify-end">
                     {isConnected ? (
-                      <button type="button" onClick={() => connect(platform)} disabled={!supported || !isConfiguredNow} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/15 px-3 text-[12px] text-white/65 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"><Link2 className="h-3.5 w-3.5" />Connect another</button>
-                    ) : supported ? (
+                      <button type="button" onClick={() => connect(platform)} disabled={state.connectionType === 'catalog'} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/15 px-3 text-[12px] text-white/65 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"><Link2 className="h-3.5 w-3.5" />Connect another</button>
+                    ) : state.connectionType === 'oauth' ? (
                       <button type="button" onClick={() => connect(platform)} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-[#00d4aa] px-3.5 text-[12px] font-semibold text-[#06231d] hover:bg-[#5ee7c6]">
-                        <Link2 className="h-3.5 w-3.5" />Connect
+                        {state.configured ? <Link2 className="h-3.5 w-3.5" /> : <Settings2 className="h-3.5 w-3.5" />}
+                        {state.configured ? 'Connect' : 'Set up'}
+                      </button>
+                    ) : state.connectionType === 'token' ? (
+                      <button type="button" onClick={() => openSetup(platform)} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-[#00d4aa] px-3.5 text-[12px] font-semibold text-[#06231d] hover:bg-[#5ee7c6]">
+                        <KeyRound className="h-3.5 w-3.5" />Connect
                       </button>
                     ) : (
-                      <button type="button" onClick={() => setSetupPlatform(platform)} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-[12px] text-white/45 hover:bg-white/10 hover:text-white"><Settings2 className="h-3.5 w-3.5" />Details</button>
+                      <button type="button" onClick={() => openSetup(platform)} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-[12px] text-white/45 hover:bg-white/10 hover:text-white"><Settings2 className="h-3.5 w-3.5" />Details</button>
                     )}
                   </div>
                 </div>
@@ -339,6 +454,7 @@ export default function ConnectionsPage() {
         </div>
       )}
 
+      {/* Setup dialog: enable a provider, connect with a token, or read the details */}
       <Dialog
         open={Boolean(setupPlatform)}
         onClose={() => setSetupPlatform(null)}
@@ -347,40 +463,94 @@ export default function ConnectionsPage() {
       >
         {setupPlatform && (
           <div className="space-y-5 p-5">
-            {isSupported(setupPlatform) ? (
+            {setupMode === 'token' && setupConnector && (
               <>
-                <div className="rounded-xl border border-amber-500/20 bg-amber-500/[0.06] p-4">
-                  <p className="text-[13px] font-medium text-white/85">{setupPlatform.name} is not enabled in this workspace yet</p>
-                  <p className="mt-1 text-[12px] leading-5 text-white/50">
-                    The person who runs this Bolo Poster workspace enables it once. After that, connecting takes one
-                    click and opens the {setupPlatform.name} sign in page — no developer account, no keys, no passwords.
-                  </p>
+                <div className="rounded-xl border border-[#00d4aa]/20 bg-[#00d4aa]/[0.05] p-4">
+                  <p className="text-[13px] font-medium text-white/85">{setupConnector.requirement}</p>
+                  <p className="mt-1 text-[12px] leading-5 text-white/50">{setupConnector.guide}</p>
+                  {setupConnector.docs && (
+                    <a href={setupConnector.docs} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-[12px] text-[#5ee7c6] hover:underline">
+                      Where do I get this? <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
                 </div>
+
+                <div className="space-y-4">
+                  {setupConnector.fields.map((field) => (
+                    <div key={field.key}>
+                      <label className="text-[11px] font-medium uppercase tracking-wider text-white/35">{field.label}</label>
+                      <input
+                        type={field.type === 'password' ? 'password' : 'text'}
+                        value={quickValues[field.key] ?? ''}
+                        onChange={(event) => setQuickValues((current) => ({ ...current, [field.key]: event.target.value }))}
+                        placeholder={field.placeholder}
+                        className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 p-3 text-[13px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]"
+                      />
+                      {field.hint && <p className="mt-1 text-[11px] text-white/30">{field.hint}</p>}
+                    </div>
+                  ))}
+                </div>
+
+                <p className="text-[11px] leading-5 text-white/35">
+                  The credential is checked with {setupConnector.name} before it is stored, and it never leaves this
+                  device.
+                </p>
+              </>
+            )}
+
+            {setupMode === 'oauth' && (
+              <>
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                  <p className="text-[13px] font-medium text-white/85">Set {setupPlatform.name} up once</p>
+                  <p className="mt-1 text-[12px] leading-5 text-white/50">
+                    {setupProvider?.guide ?? 'Create an app with the provider and paste its client id and client secret below.'}
+                  </p>
+                  {setupProvider?.consoleUrl && (
+                    <a href={setupProvider.consoleUrl} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-[12px] text-[#5ee7c6] hover:underline">
+                      Open the {setupPlatform.name} developer console <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-medium uppercase tracking-wider text-white/35">Client id</label>
+                  <input
+                    type="text"
+                    value={clientId}
+                    onChange={(event) => setClientId(event.target.value)}
+                    placeholder="the client id of your app"
+                    className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 p-3 font-mono text-[12px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-medium uppercase tracking-wider text-white/35">Client secret</label>
+                  <input
+                    type="password"
+                    value={clientSecret}
+                    onChange={(event) => setClientSecret(event.target.value)}
+                    placeholder="the client secret of your app"
+                    className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 p-3 font-mono text-[12px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]"
+                  />
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-white/35">Authorized redirect URI</p>
+                  <code className="mt-2 block break-all rounded-lg border border-white/10 bg-black/20 p-3 font-mono text-[11px] leading-5 text-[#75e7c6]">
+                    {typeof window !== 'undefined' ? `${window.location.origin}/api/oauth/${setupPlatform.id}/callback` : ''}
+                  </code>
+                  <p className="mt-1 text-[11px] text-white/30">Copy this into the app settings of the provider.</p>
+                </div>
+
                 <details className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
-                  <summary className="cursor-pointer text-[12px] font-medium text-white/70">Setup for the workspace owner</summary>
-                  <div className="mt-3 space-y-3">
-                    <p className="text-[12px] leading-5 text-white/50">Add these values to the environment of the workspace:</p>
-                    <div className="space-y-1.5">
-                      {setupPlatform.envVars.map((name) => (
-                        <div key={name} className="flex items-center justify-between gap-3 rounded-lg bg-black/20 px-3 py-2">
-                          <code className="text-[11px] text-white/70">{name}</code>
-                          <span className="text-[10px] text-white/25">required</span>
-                        </div>
-                      ))}
-                    </div>
-                    <div>
-                      <p className="text-[11px] font-medium uppercase tracking-wider text-white/35">Authorized redirect URI</p>
-                      <code className="mt-2 block break-all rounded-lg border border-white/10 bg-black/20 p-3 font-mono text-[11px] leading-5 text-[#75e7c6]">
-                        {typeof window !== 'undefined' ? `${window.location.origin}/api/oauth/${setupPlatform.id}/callback` : ''}
-                      </code>
-                    </div>
-                    <div className="flex items-start gap-2 text-[11px] leading-5 text-white/40">
-                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />Some providers require app review or a business account before publishing permissions are granted.
-                    </div>
-                  </div>
+                  <summary className="cursor-pointer text-[12px] font-medium text-white/70">Set it up in the environment instead</summary>
+                  <p className="mt-2 text-[11px] leading-5 text-white/45">
+                    Add {setupPlatform.envVars.join(', ')} to .env.local and restart the server. Use the button below to copy the values.
+                  </p>
                 </details>
               </>
-            ) : (
+            )}
+
+            {setupMode === 'details' && (
               <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
                 <p className="text-[12px] leading-5 text-white/55">
                   {setupPlatform.name} is on the list of platforms to support, but the connector is not built yet, so
@@ -389,10 +559,34 @@ export default function ConnectionsPage() {
               </div>
             )}
 
-            <div className="flex justify-end gap-2 border-t border-white/10 pt-4">
+            <div className="flex flex-wrap justify-end gap-2 border-t border-white/10 pt-4">
               <button type="button" onClick={() => setSetupPlatform(null)} className="rounded-lg px-4 py-2 text-[13px] text-white/55 hover:bg-white/10">Close</button>
-              {isSupported(setupPlatform) && (
-                <button type="button" onClick={() => void copySetup()} className="inline-flex items-center gap-2 rounded-lg bg-[#00d4aa] px-4 py-2 text-[13px] font-semibold text-[#06231d] hover:bg-[#5ee7c6]"><Clipboard className="h-3.5 w-3.5" />Copy checklist</button>
+              {setupMode === 'token' && (
+                <button
+                  type="button"
+                  onClick={() => void connectWithToken()}
+                  disabled={saving}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#00d4aa] px-4 py-2 text-[13px] font-semibold text-[#06231d] hover:bg-[#5ee7c6] disabled:opacity-50"
+                >
+                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plug className="h-4 w-4" />}
+                  Connect
+                </button>
+              )}
+              {setupMode === 'oauth' && (
+                <>
+                  <button type="button" onClick={() => void copySetup()} className="inline-flex items-center gap-2 rounded-lg border border-white/15 px-4 py-2 text-[13px] text-white/70 hover:bg-white/10">
+                    <Clipboard className="h-3.5 w-3.5" />Copy for the environment
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void enableProvider()}
+                    disabled={saving || !clientId.trim() || !clientSecret.trim()}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#00d4aa] px-4 py-2 text-[13px] font-semibold text-[#06231d] hover:bg-[#5ee7c6] disabled:opacity-40"
+                  >
+                    {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                    Enable
+                  </button>
+                </>
               )}
             </div>
           </div>

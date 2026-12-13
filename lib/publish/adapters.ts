@@ -1,3 +1,4 @@
+import { QUICK_CONNECTORS } from '../connectors/quick'
 import { getOAuthClientConfig } from '../oauth/client'
 import { getProvider } from '../oauth/providers'
 import { providerFetch } from './http'
@@ -388,6 +389,19 @@ export const PUBLISH_ADAPTERS: Record<string, PublishAdapter> = {
   youtube,
   pinterest,
   reddit,
+}
+
+/**
+ * The platforms that are connected with a credential instead of a redirect
+ * publish through the connector that verifies it.
+ */
+for (const connector of QUICK_CONNECTORS) {
+  PUBLISH_ADAPTERS[connector.platform] = async (account, request) => {
+    const values: Record<string, string> = { ...account.config }
+    values[connector.secretField] = account.accessToken
+    if (connector.idField) values[connector.idField] = account.providerAccountId
+    return connector.publish(values, request.content, request.media)
+  }
 }
 
 export function getPublishAdapter(provider: string): PublishAdapter | undefined {

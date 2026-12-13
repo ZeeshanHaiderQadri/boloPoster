@@ -5,6 +5,9 @@ interface TokenRequestOptions {
   origin?: string
   redirectUri?: string
   codeVerifier?: string
+  /** Credentials of the provider app, when they are not the environment ones. */
+  clientId?: string
+  clientSecret?: string
 }
 
 export interface ResolvedAccount {
@@ -67,6 +70,8 @@ async function requestTokens(
   previousRefreshToken?: string
 ): Promise<OAuthTokens> {
   const config = getOAuthClientConfig(platform, options.origin)
+  const clientId = options.clientId ?? config.clientId
+  const clientSecret = options.clientSecret ?? config.clientSecret
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'Content-Type': 'application/x-www-form-urlencoded',
@@ -75,10 +80,10 @@ async function requestTokens(
   if (userAgent) headers['User-Agent'] = userAgent
 
   if (config.tokenAuthMethod === 'basic') {
-    headers.Authorization = `Basic ${Buffer.from(`${config.clientId}:${config.clientSecret}`).toString('base64')}`
+    headers.Authorization = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`
   } else {
-    params.set(config.clientParam, config.clientId)
-    params.set('client_secret', config.clientSecret)
+    params.set(config.clientParam, clientId)
+    params.set('client_secret', clientSecret)
   }
 
   if (options.redirectUri) params.set('redirect_uri', options.redirectUri)
