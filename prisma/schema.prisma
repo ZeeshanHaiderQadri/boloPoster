@@ -23,6 +23,28 @@ model User {
   schedules Schedule[]
   sessions  Session[]
   socialAccounts SocialAccount[]
+  agentConnections AgentConnection[]
+}
+
+/// An agent connected to this workspace, for example an MCP client or a
+/// command line agent that publishes through the local API.
+model AgentConnection {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentId    String
+  label      String?
+  /// How the agent reaches the workspace: api_key, cli, mcp or oauth.
+  kind       String
+  status     String   @default("PENDING")
+  /// Connection configuration. Credentials are never sent back to the client.
+  config     String   @default("{}")
+  lastUsedAt DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([userId, agentId])
+  @@index([agentId])
 }
 
 model Account {
