@@ -106,6 +106,8 @@ export default function ConnectionsPage() {
   const [quickValues, setQuickValues] = useState<Record<string, string>>({})
   const [setupError, setSetupError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [discoveredChats, setDiscoveredChats] = useState<{ id: string; name: string; username?: string; type: string }[]>([])
+  const [discovering, setDiscovering] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -231,6 +233,7 @@ export default function ConnectionsPage() {
     setClientSecret('')
     setQuickValues({})
     setSetupError('')
+    setDiscoveredChats([])
   }
 
   async function enableProvider() {
@@ -256,6 +259,35 @@ export default function ConnectionsPage() {
       toast.error(message)
     } finally {
       setSaving(false)
+    }
+  }
+
+  /** Asks the platform which chats the account can already reach. */
+  async function discoverChats() {
+    if (!setupPlatform) return
+    const token = quickValues[connectorOf(setupPlatform.id)?.fields.find((field) => field.type === 'password')?.key ?? 'token'] ?? ''
+    if (!token.trim()) {
+      setSetupError('Fill in the credential first, then look for the chats.')
+      return
+    }
+    setDiscovering(true)
+    try {
+      const response = await fetch('/api/connections/discover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ platform: setupPlatform.id, token: token.trim() }),
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      const data = await response.json()
+      setDiscoveredChats(data.chats || [])
+      if (!data.chats?.length) {
+        setSetupError('The bot does not know any chat yet. Add it to the channel as an administrator, then send a message there and try again.')
+      }
+    } catch (discoverError) {
+      const message = discoverError instanceof Error ? discoverError.message : 'The chats could not be read.'
+      setSetupError(message)
+    } finally {
+      setDiscovering(false)
     }
   }
 
@@ -502,6 +534,42 @@ export default function ConnectionsPage() {
                     </div>
                   ))}
                 </div>
+
+                {setupPlatform.id === 'telegram' && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => void discoverChats()}
+                      disabled={discovering}
+                      className="inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 py-1.5 text-[12px] text-white/70 hover:bg-white/10 disabled:opacity-50"
+                    >
+                      {discovering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+                      Find my channels
+                    </button>
+                    {discoveredChats.length > 0 && (
+                      <div className="mt-3 space-y-2">
+                        <p className="text-[11px] text-white/35">Pick the one the bot should post in:</p>
+                        {discoveredChats.map((chat) => (
+                          <button
+                            key={chat.id}
+                            type="button"
+                            onClick={() => setQuickValues((current) => ({ ...current, chatId: chat.id }))}
+                            className={clsx(
+                              'flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left text-[12px] transition-colors',
+                              quickValues.chatId === chat.id ? 'border-[#00d4aa]/50 bg-[#00d4aa]/10' : 'border-white/10 bg-black/20 hover:border-white/20',
+                            )}
+                          >
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/5 text-[10px] font-bold text-white/70">
+                              {chat.type === 'channel' ? 'CH' : chat.type === 'group' ? 'GR' : 'DM'}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate font-medium">{chat.name}</span>
+                            <span className="shrink-0 font-mono text-[10px] text-white/35">{chat.id}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <p className="text-[11px] leading-5 text-white/35">
                   The credential is checked with {setupConnector.name} before it is stored, and it never leaves this

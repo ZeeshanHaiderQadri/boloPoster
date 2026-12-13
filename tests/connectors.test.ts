@@ -4,6 +4,8 @@ import { isQuickConnector, QUICK_CONNECTORS, getQuickConnector } from '../lib/co
 import { PROVIDERS } from '../lib/oauth/providers'
 import { getPublishAdapter } from '../lib/publish/adapters'
 
+const TEST_TOKEN = '123456789:AAHabcdefghijklmnopqrstuvwxyz01'
+
 interface Recorded {
   url: string
   init: RequestInit
@@ -56,7 +58,7 @@ describe('quick connectors', () => {
       return { status: 404, body: {} }
     })
     try {
-      const account = await telegram.verify({ token: 'bot-token', chatId: '-1001' })
+      const account = await telegram.verify({ token: TEST_TOKEN, chatId: '-1001' })
       assert.equal(account.providerAccountId, '-1001')
       assert.equal(account.name, 'Bolo news')
     } finally {
@@ -109,7 +111,7 @@ describe('quick connectors', () => {
           providerAccountId: '-1001',
           accountName: 'Bolo news',
           accountHandle: null,
-          accessToken: 'bot-token',
+          accessToken: TEST_TOKEN,
           refreshToken: null,
           expiresAt: null,
           tokenContext: 'key',
@@ -153,7 +155,7 @@ describe('telegram chat reference', () => {
 
     try {
       for (const reference of ['@bolo_news', 'https://t.me/bolo_news', 'bolo_news']) {
-        await telegram.verify({ token: 'bot-token', chatId: reference })
+        await telegram.verify({ token: TEST_TOKEN, chatId: reference })
       }
       const chats = seen.filter((url) => url.includes('getChat'))
       assert.equal(chats.length, 3)
@@ -176,9 +178,56 @@ describe('telegram chat reference', () => {
 
     try {
       await assert.rejects(
-        () => telegram.verify({ token: 'bot-token', chatId: '42' }),
+        () => telegram.verify({ token: TEST_TOKEN, chatId: '42' }),
         (error: unknown) => error instanceof Error && error.message.includes('bot itself'),
       )
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+})
+
+describe('telegram token', () => {
+  it('refuses a token that is not a bot token before it calls the platform', async () => {
+    const telegram = getQuickConnector('telegram')!
+    const original = globalThis.fetch
+    let called = false
+    globalThis.fetch = (async () => {
+      called = true
+      return new Response('{}', { status: 200 })
+    }) as typeof fetch
+
+    try {
+      await assert.rejects(
+        () => telegram.verify({ token: '9015771369', chatId: '@bolo_news' }),
+        (error: unknown) => error instanceof Error && error.message.includes('does not look like a bot token'),
+      )
+      assert.equal(called, false, 'the platform should not be called with a broken token')
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  it('cleans the spaces a copy brings along', async () => {
+    const telegram = getQuickConnector('telegram')!
+    const seen: string[] = []
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL) => {
+      const url = String(input)
+      seen.push(url)
+      if (url.includes('getMe')) {
+        return new Response(JSON.stringify({ ok: true, result: { id: 42, username: 'bolobot' } }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ ok: true, result: { id: -1001, title: 'Bolo news', type: 'channel' } }), { status: 200 })
+    }) as typeof fetch
+
+    try {
+      const account = await telegram.verify({
+        token: ' 123456789:AAHabcdefghijklmnopqrstuvwxyz01 ',
+        chatId: '@bolo_news',
+      })
+      assert.equal(account.providerAccountId, '@bolo_news')
+      assert.ok(seen[0].includes('bot123456789:AAHabcdefghijklmnopqrstuvwxyz01/getMe'))
     } finally {
       globalThis.fetch = original
     }

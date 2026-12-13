@@ -42,7 +42,7 @@ export interface QuickConnector {
   idField?: string
 }
 
-async function readJson(url: string, init: RequestInit = {}): Promise<any> {
+async function readJson(url: string, init: RequestInit = {}, attempt = 0): Promise<any> {
   let response: Response
   try {
     response = await fetch(url, {
@@ -50,8 +50,23 @@ async function readJson(url: string, init: RequestInit = {}): Promise<any> {
       signal: AbortSignal.timeout(20_000),
       cache: 'no-store',
     })
-  } catch {
-    throw new PublishError('The platform could not be reached', 'publish_failed')
+  } catch (error) {
+    // A connection that drops once is worth a second try.
+    if (attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      return readJson(url, init, 1)
+    }
+    const name = error instanceof Error ? error.name : ''
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      throw new PublishError('The platform did not answer in time. Try again in a moment.', 'publish_failed')
+    }
+    if (name === 'TypeError') {
+      throw new PublishError('The address of the platform could not be built from what was filled in.', 'publish_failed')
+    }
+    throw new PublishError(
+      'The platform could not be reached. Check the internet connection of this machine.',
+      'publish_failed',
+    )
   }
   const text = await response.text()
   let payload: any = null
@@ -94,6 +109,8 @@ function normaliseSite(site: string): string {
   return trimmed
 }
 
+const TELEGRAM_TOKEN_PATTERN = /^\d{5,}:[A-Za-z0-9_-]{25,}$/
+
 const telegram: QuickConnector = {
   platform: 'telegram',
   name: 'Telegram',
@@ -105,7 +122,13 @@ const telegram: QuickConnector = {
     { key: 'chatId', label: 'Channel', placeholder: '@your_channel or -1001234567890', required: true, hint: 'Add the bot to the channel first, then paste its @name or its id' },
   ],
   async verify(values) {
-    const token = requireValue(values, 'token', 'The bot token')
+    const token = requireValue(values, 'token', 'The bot token').replace(/\s+/g, '')
+    if (!TELEGRAM_TOKEN_PATTERN.test(token)) {
+      throw new PublishError(
+        'That does not look like a bot token. Copy it again from @BotFather, it looks like 123456789:AAH...',
+        'publish_failed',
+      )
+    }
     const chatId = normaliseTelegramChat(requireValue(values, 'chatId', 'The channel'))
     let me: any
     try {
@@ -150,7 +173,7 @@ const telegram: QuickConnector = {
     }
   },
   async publish(values, content) {
-    const token = requireValue(values, 'token', 'The bot token')
+    const token = requireValue(values, 'token', 'The bot token').replace(/\s+/g, '')
     const chatId = normaliseTelegramChat(requireValue(values, 'chatId', 'The channel'))
     const data = await readJson(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
@@ -469,6 +492,46 @@ const dribbble: QuickConnector = {
     return { externalId: String(shot.id), externalUrl: shot.html_url }
   },
   secretField: 'accessToken',
+}
+
+export interface DiscoveredChat {
+  id: string
+  name: string
+  username?: string
+  type: string
+}
+
+/**
+ * The chats a bot already knows. Telegram reports them through getUpdates,
+ * so a bot that was added to a channel shows up here with its name.
+ */
+export async function discoverTelegramChats(token: string): Promise<DiscoveredChat[]> {
+  const clean = token.trim().replace(/\s+/g, '')
+  if (!TELEGRAM_TOKEN_PATTERN.test(clean)) {
+    throw new PublishError(
+      'That does not look like a bot token. Copy it again from @BotFather, it looks like 123456789:AAH...',
+      'publish_failed',
+    )
+  }
+
+  const data = await readJson(`https://api.telegram.org/bot${clean}/getUpdates?limit=100`)
+  const updates = Array.isArray(data?.result) ? data.result : []
+
+  const chats = new Map<string, DiscoveredChat>()
+  for (const update of updates) {
+    const source = update?.channel_post ?? update?.message ?? update?.my_chat_member
+    const chat = source?.chat
+    if (!chat?.id) continue
+    const id = String(chat.id)
+    if (chats.has(id)) continue
+    chats.set(id, {
+      id: chat.username ? `@${chat.username}` : id,
+      name: chat.title || chat.first_name || chat.username || id,
+      username: chat.username ? `@${chat.username}` : undefined,
+      type: chat.type ?? 'unknown',
+    })
+  }
+  return Array.from(chats.values())
 }
 
 export const QUICK_CONNECTORS: QuickConnector[] = [
