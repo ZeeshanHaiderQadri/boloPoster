@@ -36,6 +36,7 @@ export function buildSystemPrompt(platform?: PlatformPrompt): string {
   const base = [
     'You are a social media writer for a professional team.',
     'Write the post itself and nothing else: no preamble, no explanation, no quotes around the text, no markdown headers.',
+    'Never show your planning, reasoning, analysis or counting. The answer is the post and only the post.',
     'Return plain text that can be pasted straight into the platform.',
   ]
   if (!platform) return base.join(' ')
@@ -63,6 +64,7 @@ export function buildUserPrompt(
 
   const limit = platform ? parseCharacterLimit(platform.limits) : null
   if (limit) lines.push(`Hard limit: ${limit} characters including spaces.`)
+  lines.push('Output the post text only. No analysis, no planning, no counting.')
 
   return lines.join('\n')
 }

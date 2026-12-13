@@ -166,6 +166,8 @@ export async function generateText(options: TextGenerationOptions): Promise<stri
             { role: 'user', content: prompt },
           ],
           ...(options.maxTokens ? { max_tokens: options.maxTokens } : {}),
+          // Reasoning models should answer instead of writing out their plan.
+          chat_template_kwargs: { enable_thinking: false },
         },
         headers,
       )
