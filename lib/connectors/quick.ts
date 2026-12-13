@@ -30,10 +30,16 @@ export interface QuickConnector {
   requirement: string
   /** Where to get it. */
   guide: string
+  /** The steps, in order, that lead to a working connection. */
+  steps: string[]
   docs?: string
   fields: QuickField[]
-  /** Checks the credential and returns the account it belongs to. */
-  verify(values: Record<string, string>): Promise<QuickAccount>
+  /**
+   * Checks the credential and returns every account it opens. One Telegram
+   * bot token, for example, administers any number of channels and all of
+   * them become targets at once.
+   */
+  resolve(values: Record<string, string>): Promise<QuickAccount[]>
   /** Posts a message with the credential. */
   publish(values: Record<string, string>, content: string, media: ResolvedMedia[]): Promise<PublishResult>
   /** The field that holds the secret when the connection is stored. */
@@ -42,7 +48,7 @@ export interface QuickConnector {
   idField?: string
 }
 
-async function readJson(url: string, init: RequestInit = {}): Promise<any> {
+async function readJson(url: string, init: RequestInit = {}, attempt = 0): Promise<any> {
   let response: Response
   try {
     response = await fetch(url, {
@@ -50,8 +56,23 @@ async function readJson(url: string, init: RequestInit = {}): Promise<any> {
       signal: AbortSignal.timeout(20_000),
       cache: 'no-store',
     })
-  } catch {
-    throw new PublishError('The platform could not be reached', 'publish_failed')
+  } catch (error) {
+    // A connection that drops once is worth a second try.
+    if (attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      return readJson(url, init, 1)
+    }
+    const name = error instanceof Error ? error.name : ''
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      throw new PublishError('The platform did not answer in time. Try again in a moment.', 'publish_failed')
+    }
+    if (name === 'TypeError') {
+      throw new PublishError('The address of the platform could not be built from what was filled in.', 'publish_failed')
+    }
+    throw new PublishError(
+      'The platform could not be reached. Check the internet connection of this machine.',
+      'publish_failed',
+    )
   }
   const text = await response.text()
   let payload: any = null
@@ -85,7 +106,10 @@ function normaliseTelegramChat(value: string): string {
   const trimmed = value.trim()
   const link = /^https?:\/\/(?:t\.me|telegram\.me)\/(?:s\/)?([^/?#]+)/i.exec(trimmed)
   if (link) return `@${link[1]}`
-  return trimmed.startsWith('@') || trimmed.startsWith('-') ? trimmed : `@${trimmed.replace(/^@/, '')}`
+  if (trimmed.startsWith('@')) return trimmed
+  // A numeric chat id stays a number. Telegram does not know "@123456789".
+  if (/^-?\d+$/.test(trimmed)) return trimmed
+  return `@${trimmed}`
 }
 
 function normaliseSite(site: string): string {
@@ -94,19 +118,32 @@ function normaliseSite(site: string): string {
   return trimmed
 }
 
+const TELEGRAM_TOKEN_PATTERN = /^\d{5,}:[A-Za-z0-9_-]{25,}$/
+
 const telegram: QuickConnector = {
   platform: 'telegram',
   name: 'Telegram',
-  requirement: 'A bot token and the channel it posts to',
-  guide: 'Create a bot with @BotFather to get the token, add the bot to the channel as an administrator, then paste the @name of the channel (for example @bolo_news). A bot cannot post to itself, and a private chat only works once the person has written to the bot first.',
+  requirement: 'A bot token and the chat or channel it posts to',
+  guide: 'One bot token opens every channel that bot administers. Add the bot to a channel as an administrator, and it becomes a target here.',
+  steps: [
+    'Create the bot in @BotFather and copy its token',
+    'Add the bot to your channel as an administrator and post one message there',
+    'Paste the token here and press "Find my channels"',
+  ],
   docs: 'https://core.telegram.org/bots#botfather',
   fields: [
     { key: 'token', label: 'Bot token', placeholder: '123456789:AAH...', required: true, type: 'password', hint: 'From @BotFather' },
-    { key: 'chatId', label: 'Channel', placeholder: '@your_channel or -1001234567890', required: true, hint: 'Add the bot to the channel first, then paste its @name or its id' },
+    { key: 'chatId', label: 'Channel or chat (optional)', placeholder: 'leave empty to find every channel', required: false, hint: 'Only needed for a chat the app cannot see yet. A number, an @name, or the link all work.' },
   ],
-  async verify(values) {
-    const token = requireValue(values, 'token', 'The bot token')
-    const chatId = normaliseTelegramChat(requireValue(values, 'chatId', 'The channel'))
+  async resolve(values) {
+    const token = requireValue(values, 'token', 'The bot token').replace(/\s+/g, '')
+    if (!TELEGRAM_TOKEN_PATTERN.test(token)) {
+      throw new PublishError(
+        'That does not look like a bot token. Copy it again from @BotFather, it looks like 123456789:AAH...',
+        'publish_failed',
+      )
+    }
+
     let me: any
     try {
       me = await readJson(`https://api.telegram.org/bot${token}/getMe`)
@@ -116,41 +153,71 @@ const telegram: QuickConnector = {
         'publish_failed',
       )
     }
-    if (!me.ok) throw new PublishError('Telegram rejected the bot token. Copy it again from @BotFather.', 'publish_failed')
-
-    const chat = await readJson(`https://api.telegram.org/bot${token}/getChat?chat_id=${encodeURIComponent(chatId)}`)
-    if (!chat.ok) {
-      throw new PublishError(
-        'Telegram did not find that chat. Use the @name of the channel, and add the bot to it first.',
-        'publish_failed',
-      )
+    if (!me.ok) {
+      throw new PublishError('Telegram rejected the bot token. Copy it again from @BotFather.', 'publish_failed')
     }
-
-    // A bot cannot post to itself, and posting to a private chat needs the
-    // person to start the conversation with the bot first.
     const botId = String(me.result?.id ?? '')
-    const resolvedId = String(chat.result?.id ?? '')
-    if (resolvedId && botId && resolvedId === botId) {
-      throw new PublishError(
-        'That is the bot itself. Paste the channel instead, for example @your_channel.',
-        'publish_failed',
-      )
+
+    // Every chat the bot has seen is a target: one token, many channels.
+    const chats = await discoverTelegramChats(token)
+
+    // A chat that was pasted by hand is checked and added.
+    let pastedTheBot = false
+    const requested = values.chatId?.trim()
+    if (requested) {
+      const chatId = normaliseTelegramChat(requested)
+      let chat: any = null
+      try {
+        chat = await readJson(`https://api.telegram.org/bot${token}/getChat?chat_id=${encodeURIComponent(chatId)}`)
+      } catch {
+        chat = null
+      }
+      if (!chat?.ok) {
+        throw new PublishError(
+          'Telegram did not find that chat. Use the @name of the channel, or let the button find it.',
+          'publish_failed',
+        )
+      }
+      const isTheBot = String(chat.result?.id ?? '') === botId
+      if (isTheBot) {
+        pastedTheBot = true
+      } else {
+        const id = chat.result?.username ? `@${chat.result.username}` : String(chat.result.id)
+        if (!chats.some((entry) => entry.id === id)) {
+          chats.unshift({
+            id,
+            numericId: String(chat.result.id),
+            name: chat.result?.title || chat.result?.first_name || id,
+            username: chat.result?.username ? `@${chat.result.username}` : undefined,
+            type: chat.result?.type ?? 'unknown',
+          })
+        }
+      }
     }
-    if (chat.result?.type === 'private' && resolvedId !== botId) {
+
+    const targets = chats.filter((chat) => chat.numericId !== botId)
+    if (!targets.length) {
+      if (pastedTheBot) {
+        throw new PublishError(
+          'That is the bot itself. Pick a channel the bot administers, or a chat you have written to it.',
+          'publish_failed',
+        )
+      }
       throw new PublishError(
-        'For a private chat the person has to send a message to the bot first, otherwise Telegram blocks the post.',
+        'The bot has not received anything yet. Open the bot in Telegram and send it any message, or post in the channel with the bot as an administrator, then press the button again.',
         'publish_failed',
       )
     }
 
-    return {
-      providerAccountId: chatId,
-      name: chat.result?.title ?? chat.result?.first_name ?? 'Telegram channel',
-      handle: chat.result?.username ? `@${chat.result.username}` : undefined,
-    }
+    return targets.map((chat) => ({
+      providerAccountId: chat.id,
+      name: chat.name,
+      handle: chat.username,
+    }))
   },
+
   async publish(values, content) {
-    const token = requireValue(values, 'token', 'The bot token')
+    const token = requireValue(values, 'token', 'The bot token').replace(/\s+/g, '')
     const chatId = normaliseTelegramChat(requireValue(values, 'chatId', 'The channel'))
     const data = await readJson(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
@@ -170,17 +237,23 @@ const discord: QuickConnector = {
   requirement: 'A bot token and the channel it posts to',
   guide: 'Create a bot in the Discord developer portal, invite it to your server with the send messages permission, then copy the id of the channel it should post in.',
   docs: 'https://discord.com/developers/applications',
+  steps: [
+    'Create an application in the Discord developer portal',
+    'Create a bot and copy its token',
+    'Invite the bot to the server with the send messages permission',
+    'Paste the token and the channel id here',
+  ],
   fields: [
     { key: 'token', label: 'Bot token', placeholder: 'MTIz...', required: true, type: 'password', hint: 'From the bot page of your application' },
     { key: 'channelId', label: 'Channel id', placeholder: '123456789012345678', required: true, hint: 'Enable developer mode in Discord to copy it, and give the bot the send messages permission' },
   ],
-  async verify(values) {
+  async resolve(values) {
     const token = requireValue(values, 'token', 'The bot token')
     const channelId = requireValue(values, 'channelId', 'The channel id')
     const channel = await readJson(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}`, {
       headers: { Authorization: `Bot ${token}` },
     })
-    return { providerAccountId: channelId, name: channel?.name ?? 'Discord channel' }
+    return [{ providerAccountId: channelId, name: channel?.name ?? 'Discord channel' }]
   },
   async publish(values, content) {
     const token = requireValue(values, 'token', 'The bot token')
@@ -202,11 +275,16 @@ const bluesky: QuickConnector = {
   requirement: 'Your handle and an app password',
   guide: 'Open Settings, App passwords, create one and use it together with your handle.',
   docs: 'https://bsky.app/settings/app-passwords',
+  steps: [
+    'Open the app passwords in your Bluesky settings',
+    'Create an app password',
+    'Paste your handle and the app password here',
+  ],
   fields: [
     { key: 'handle', label: 'Handle', placeholder: 'you.bsky.social', required: true },
     { key: 'password', label: 'App password', placeholder: 'xxxx-xxxx-xxxx-xxxx', required: true, type: 'password', hint: 'Never your account password' },
   ],
-  async verify(values) {
+  async resolve(values) {
     const handle = requireValue(values, 'handle', 'The handle')
     const password = requireValue(values, 'password', 'The app password')
     const session = await readJson('https://bsky.social/xrpc/com.atproto.server.createSession', {
@@ -214,7 +292,7 @@ const bluesky: QuickConnector = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ identifier: handle, password }),
     })
-    return { providerAccountId: session.did ?? handle, name: session.handle ?? handle, handle: session.handle ?? handle }
+    return [{ providerAccountId: session.did ?? handle, name: session.handle ?? handle, handle: session.handle ?? handle }]
   },
   async publish(values, content) {
     const handle = requireValue(values, 'handle', 'The handle')
@@ -246,17 +324,22 @@ const mastodon: QuickConnector = {
   requirement: 'Your instance and an access token',
   guide: 'In your instance settings open Preferences, then Account, then the Access token tab and generate one.',
   docs: 'https://docs.joinmastodon.org/api/oauth-scopes/',
+  steps: [
+    'Open your instance, then Preferences, then Account, then the Access token tab',
+    'Generate a token',
+    'Paste the instance and the token here',
+  ],
   fields: [
     { key: 'instance', label: 'Instance', placeholder: 'mastodon.social', required: true },
     { key: 'token', label: 'Access token', placeholder: 'ghp_...', required: true, type: 'password' },
   ],
-  async verify(values) {
+  async resolve(values) {
     const instance = requireValue(values, 'instance', 'The instance')
     const token = requireValue(values, 'token', 'The access token')
     const account = await readJson(`https://${instance}/api/v1/accounts/verify_credentials`, {
       headers: { Authorization: `Bearer ${token}` },
     })
-    return { providerAccountId: String(account.id), name: account.display_name || account.acct, handle: `@${account.acct}` }
+    return [{ providerAccountId: String(account.id), name: account.display_name || account.acct, handle: `@${account.acct}` }]
   },
   async publish(values, content) {
     const instance = requireValue(values, 'instance', 'The instance')
@@ -277,19 +360,24 @@ const wordpress: QuickConnector = {
   requirement: 'Your site, your user name and an application password',
   guide: 'In your WordPress profile open Application Passwords, create one and use it with your user name.',
   docs: 'https://wordpress.org/documentation/article/application-passwords/',
+  steps: [
+    'Open your WordPress profile',
+    'Create an application password',
+    'Paste the site address, your user name and the application password here',
+  ],
   fields: [
     { key: 'site', label: 'Site address', placeholder: 'https://example.com', required: true },
     { key: 'username', label: 'User name', placeholder: 'admin', required: true },
     { key: 'appPassword', label: 'Application password', placeholder: 'xxxx xxxx xxxx xxxx', required: true, type: 'password' },
   ],
-  async verify(values) {
+  async resolve(values) {
     const site = normaliseSite(requireValue(values, 'site', 'The site address'))
     const username = requireValue(values, 'username', 'The user name')
     const appPassword = requireValue(values, 'appPassword', 'The application password')
     const me = await readJson(`${site}/wp-json/wp/v2/users/me`, {
       headers: { Authorization: `Basic ${Buffer.from(`${username}:${appPassword}`).toString('base64')}` },
     })
-    return { providerAccountId: String(me.id), name: me.name || username, handle: `@${me.slug ?? username}` }
+    return [{ providerAccountId: String(me.id), name: me.name || username, handle: `@${me.slug ?? username}` }]
   },
   async publish(values, content) {
     const site = normaliseSite(requireValue(values, 'site', 'The site address'))
@@ -315,13 +403,18 @@ const devto: QuickConnector = {
   requirement: 'Your API key',
   guide: 'Open your DEV.to settings, find API keys and generate one.',
   docs: 'https://developers.forem.com/api',
+  steps: [
+    'Open the settings of your DEV.to account',
+    'Generate an API key',
+    'Paste the key here',
+  ],
   fields: [
     { key: 'apiKey', label: 'API key', placeholder: 'kNy…', required: true, type: 'password' },
   ],
-  async verify(values) {
+  async resolve(values) {
     const apiKey = requireValue(values, 'apiKey', 'The API key')
     const me = await readJson('https://dev.to/api/users/me', { headers: { 'api-key': apiKey } })
-    return { providerAccountId: String(me.id), name: me.name || me.username, handle: `@${me.username}` }
+    return [{ providerAccountId: String(me.id), name: me.name || me.username, handle: `@${me.username}` }]
   },
   async publish(values, content) {
     const apiKey = requireValue(values, 'apiKey', 'The API key')
@@ -342,13 +435,17 @@ const lemmy: QuickConnector = {
   requirement: 'Your instance, your user name and your password',
   guide: 'Create an account on your Lemmy instance, then use your login to post.',
   docs: 'https://join-lemmy.org',
+  steps: [
+    'Create an account on your Lemmy instance',
+    'Paste the instance, your user name and your password here',
+  ],
   fields: [
     { key: 'instance', label: 'Instance', placeholder: 'lemmy.world', required: true },
     { key: 'username', label: 'User name', placeholder: 'you', required: true },
     { key: 'password', label: 'Password', placeholder: 'your password', required: true, type: 'password' },
     { key: 'community', label: 'Community (optional)', placeholder: 'community name', required: false, hint: 'Leave empty to post in your home community' },
   ],
-  async verify(values) {
+  async resolve(values) {
     const instance = requireValue(values, 'instance', 'The instance')
     const username = requireValue(values, 'username', 'The user name')
     const password = requireValue(values, 'password', 'The password')
@@ -357,7 +454,7 @@ const lemmy: QuickConnector = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username_or_email: username, password }),
     })
-    return { providerAccountId: String(login.id ?? username), name: login.username ?? username, handle: `@${login.username ?? username}` }
+    return [{ providerAccountId: String(login.id ?? username), name: login.username ?? username, handle: `@${login.username ?? username}` }]
   },
   async publish(values, content) {
     const instance = requireValue(values, 'instance', 'The instance')
@@ -394,11 +491,16 @@ const hashnode: QuickConnector = {
   requirement: 'A personal access token and your publication',
   guide: 'Open your Hashnode developer settings, create a personal access token and note the id of your publication.',
   docs: 'https://gql-docs.hashnode.com/',
+  steps: [
+    'Open the developer settings of your Hashnode',
+    'Create a personal access token',
+    'Paste the token and the id of your publication here',
+  ],
   fields: [
     { key: 'accessToken', label: 'Personal access token', placeholder: 'hn_…', required: true, type: 'password' },
     { key: 'publicationId', label: 'Publication id (optional)', placeholder: 'publication id', required: false },
   ],
-  async verify(values) {
+  async resolve(values) {
     const accessToken = requireValue(values, 'accessToken', 'The personal access token')
     const data = await readJson('https://gql.hashnode.com/', {
       method: 'POST',
@@ -408,7 +510,7 @@ const hashnode: QuickConnector = {
     if (data?.errors?.length) throw new PublishError(data.errors[0].message ?? 'Hashnode rejected the token', 'publish_failed')
     const me = data?.data?.me
     if (!me) throw new PublishError('Hashnode did not return an account', 'publish_failed')
-    return { providerAccountId: String(me.id), name: me.name || me.username, handle: `@${me.username}` }
+    return [{ providerAccountId: String(me.id), name: me.name || me.username, handle: `@${me.username}` }]
   },
   async publish(values, content) {
     const accessToken = requireValue(values, 'accessToken', 'The personal access token')
@@ -437,15 +539,19 @@ const dribbble: QuickConnector = {
   requirement: 'An access token and an image',
   guide: 'Register an application on the Dribbble developer portal to get an access token.',
   docs: 'https://developer.dribbble.com/v2/oauth/',
+  steps: [
+    'Register an application on the Dribbble developer portal',
+    'Paste the access token here',
+  ],
   fields: [
     { key: 'accessToken', label: 'Access token', placeholder: 'token', required: true, type: 'password' },
   ],
-  async verify(values) {
+  async resolve(values) {
     const accessToken = requireValue(values, 'accessToken', 'The access token')
     const me = await readJson('https://api.dribbble.com/v2/me', {
       headers: { Authorization: `Bearer ${accessToken}` },
     })
-    return { providerAccountId: String(me.id), name: me.name || me.username, handle: `@${me.username}` }
+    return [{ providerAccountId: String(me.id), name: me.name || me.username, handle: `@${me.username}` }]
   },
   async publish(values, content, media) {
     const accessToken = requireValue(values, 'accessToken', 'The access token')
@@ -469,6 +575,60 @@ const dribbble: QuickConnector = {
     return { externalId: String(shot.id), externalUrl: shot.html_url }
   },
   secretField: 'accessToken',
+}
+
+export interface DiscoveredChat {
+  id: string
+  /** The numeric chat id, so the bot's own chat can be recognised. */
+  numericId: string
+  name: string
+  username?: string
+  type: string
+}
+
+/**
+ * The chats a bot already knows. Telegram reports them through getUpdates,
+ * so a bot that was added to a channel shows up here with its name.
+ *
+ * Telegram hands out an update once, so the chats of a token are remembered
+ * here. Without that, the second press of the button would come back empty
+ * and the person would think the bot forgot.
+ */
+const discoveredChats = new Map<string, DiscoveredChat[]>()
+
+export async function discoverTelegramChats(token: string): Promise<DiscoveredChat[]> {
+  const clean = token.trim().replace(/\s+/g, '')
+  if (!TELEGRAM_TOKEN_PATTERN.test(clean)) {
+    throw new PublishError(
+      'That does not look like a bot token. Copy it again from @BotFather, it looks like 123456789:AAH...',
+      'publish_failed',
+    )
+  }
+
+  const known = discoveredChats.get(clean)
+  if (known?.length) return known
+
+  const data = await readJson(`https://api.telegram.org/bot${clean}/getUpdates?limit=100`)
+  const updates = Array.isArray(data?.result) ? data.result : []
+
+  const chats = new Map<string, DiscoveredChat>()
+  for (const update of updates) {
+    const source = update?.channel_post ?? update?.message ?? update?.my_chat_member
+    const chat = source?.chat
+    if (!chat?.id) continue
+    const id = String(chat.id)
+    if (chats.has(id)) continue
+    chats.set(id, {
+      id: chat.username ? `@${chat.username}` : id,
+      numericId: id,
+      name: chat.title || chat.first_name || chat.username || id,
+      username: chat.username ? `@${chat.username}` : undefined,
+      type: chat.type ?? 'unknown',
+    })
+  }
+  const result = Array.from(chats.values())
+  if (result.length) discoveredChats.set(clean, result)
+  return result
 }
 
 export const QUICK_CONNECTORS: QuickConnector[] = [

@@ -25,6 +25,7 @@ export async function GET() {
         name: connector.name,
         requirement: connector.requirement,
         guide: connector.guide,
+        steps: connector.steps,
         docs: connector.docs,
         fields: connector.fields,
       })),
@@ -46,9 +47,9 @@ export async function POST(request: NextRequest) {
     const connector = getQuickConnector(input.platform)
     if (!connector) return jsonResponse({ error: 'This platform is not connected with a credential' }, 400)
 
-    let account
+    let accounts
     try {
-      account = await connector.verify(input.values)
+      accounts = await connector.resolve(input.values)
     } catch (error) {
       // The reason the platform gave is the answer the user needs.
       if (error instanceof PublishError) throw new ApiError(error.message, 422)
@@ -63,36 +64,42 @@ export async function POST(request: NextRequest) {
       if (typeof value === 'string' && value.trim()) config[key] = value.trim()
     }
 
-    const connection = await prisma.socialAccount.upsert({
-      where: {
-        provider_providerAccountId: {
+    // One credential can open several accounts. A bot that administers three
+    // channels becomes three targets at once.
+    const connections = []
+    for (const account of accounts) {
+      const connection = await prisma.socialAccount.upsert({
+        where: {
+          provider_providerAccountId: {
+            provider: connector.platform,
+            providerAccountId: account.providerAccountId,
+          },
+        },
+        update: {
+          accessToken: secret,
+          tokenContext: 'key',
+          config: JSON.stringify(config),
+          accountName: account.name ?? null,
+          accountHandle: account.handle ?? null,
+          expiresAt: null,
+        },
+        create: {
+          userId: user.id,
           provider: connector.platform,
           providerAccountId: account.providerAccountId,
+          accessToken: secret,
+          tokenContext: 'key',
+          config: JSON.stringify(config),
+          accountName: account.name ?? null,
+          accountHandle: account.handle ?? null,
+          expiresAt: null,
         },
-      },
-      update: {
-        accessToken: secret,
-        tokenContext: 'key',
-        config: JSON.stringify(config),
-        accountName: account.name ?? null,
-        accountHandle: account.handle ?? null,
-        expiresAt: null,
-      },
-      create: {
-        userId: user.id,
-        provider: connector.platform,
-        providerAccountId: account.providerAccountId,
-        accessToken: secret,
-        tokenContext: 'key',
-        config: JSON.stringify(config),
-        accountName: account.name ?? null,
-        accountHandle: account.handle ?? null,
-        expiresAt: null,
-      },
-      select: { id: true, provider: true, accountName: true, accountHandle: true },
-    })
+        select: { id: true, provider: true, accountName: true, accountHandle: true },
+      })
+      connections.push(connection)
+    }
 
-    return jsonResponse({ connection }, 201)
+    return jsonResponse({ connections, count: connections.length }, 201)
   } catch (error) {
     return apiErrorResponse(error)
   }

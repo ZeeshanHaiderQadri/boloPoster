@@ -62,6 +62,7 @@ interface QuickConnector {
   name: string
   requirement: string
   guide: string
+  steps?: string[]
   docs?: string
   fields: QuickField[]
 }
@@ -106,6 +107,8 @@ export default function ConnectionsPage() {
   const [quickValues, setQuickValues] = useState<Record<string, string>>({})
   const [setupError, setSetupError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [discoveredChats, setDiscoveredChats] = useState<{ id: string; name: string; username?: string; type: string }[]>([])
+  const [discovering, setDiscovering] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -231,6 +234,7 @@ export default function ConnectionsPage() {
     setClientSecret('')
     setQuickValues({})
     setSetupError('')
+    setDiscoveredChats([])
   }
 
   async function enableProvider() {
@@ -259,6 +263,35 @@ export default function ConnectionsPage() {
     }
   }
 
+  /** Asks the platform which chats the account can already reach. */
+  async function discoverChats() {
+    if (!setupPlatform) return
+    const token = quickValues[connectorOf(setupPlatform.id)?.fields.find((field) => field.type === 'password')?.key ?? 'token'] ?? ''
+    if (!token.trim()) {
+      setSetupError('Fill in the credential first, then look for the chats.')
+      return
+    }
+    setDiscovering(true)
+    try {
+      const response = await fetch('/api/connections/discover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ platform: setupPlatform.id, token: token.trim() }),
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      const data = await response.json()
+      if (data.chats?.length) setDiscoveredChats(data.chats)
+      if (!data.chats?.length && !discoveredChats.length) {
+        setSetupError('The bot has not received anything yet. Open the bot in Telegram and send it any message, or post in the channel with the bot as an administrator, then press this again.')
+      }
+    } catch (discoverError) {
+      const message = discoverError instanceof Error ? discoverError.message : 'The chats could not be read.'
+      setSetupError(message)
+    } finally {
+      setDiscovering(false)
+    }
+  }
+
   async function connectWithToken() {
     if (!setupPlatform) return
     const connector = connectorOf(setupPlatform.id)
@@ -272,7 +305,13 @@ export default function ConnectionsPage() {
         body: JSON.stringify({ platform: setupPlatform.id, values: quickValues }),
       })
       if (!response.ok) throw new Error(await readError(response))
-      toast.success(`${setupPlatform.name} connected.`)
+      const data = await response.json()
+      const count = data.count ?? data.connections?.length ?? 1
+      toast.success(
+        count > 1
+          ? `${setupPlatform.name} connected. ${count} targets are ready to post to.`
+          : `${setupPlatform.name} connected.`,
+      )
       setSetupPlatform(null)
       await load()
     } catch (connectError) {
@@ -385,10 +424,18 @@ export default function ConnectionsPage() {
         </label>
       </div>
 
-      <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-white/10 py-3 text-[11px] text-white/40">
-        <span><strong className="font-medium text-white/75">{enabledProviderCount}/{oauthProviderCount}</strong> sign in providers ready</span>
-        <span><strong className="font-medium text-white/75">{tokenProviderCount}</strong> connect with a token</span>
-        <span><strong className="font-medium text-white/75">{connectedCount}</strong> connected</span>
+      <div className="mt-5 space-y-1 border-y border-white/10 py-3 text-[11px] text-white/40">
+        <p>
+          <strong className="font-medium text-white/75">{enabledProviderCount} of {oauthProviderCount}</strong> sign in providers are enabled for this workspace.
+          The person who runs the workspace enables them once, then everyone connects with one click on the provider's own page.
+        </p>
+        <p>
+          <strong className="font-medium text-white/75">{tokenProviderCount}</strong> platforms work with one credential instead: a bot token, an app password or an api key.
+          One credential can open several channels at once.
+        </p>
+        <p>
+          <strong className="font-medium text-white/75">{connectedCount}</strong> connected so far.
+        </p>
       </div>
 
       {loading ? (
@@ -480,8 +527,18 @@ export default function ConnectionsPage() {
                 <div className="rounded-xl border border-[#00d4aa]/20 bg-[#00d4aa]/[0.05] p-4">
                   <p className="text-[13px] font-medium text-white/85">{setupConnector.requirement}</p>
                   <p className="mt-1 text-[12px] leading-5 text-white/50">{setupConnector.guide}</p>
+                  {(setupConnector.steps?.length ?? 0) > 0 && (
+                    <ol className="mt-3 space-y-1.5">
+                      {(setupConnector.steps ?? []).map((step, index) => (
+                        <li key={step} className="flex gap-2 text-[12px] leading-5 text-white/60">
+                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white/10 text-[9px] font-bold text-white/70">{index + 1}</span>
+                          {step}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
                   {setupConnector.docs && (
-                    <a href={setupConnector.docs} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-[12px] text-[#5ee7c6] hover:underline">
+                    <a href={setupConnector.docs} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1 text-[12px] text-[#5ee7c6] hover:underline">
                       Where do I get this? <ExternalLink className="h-3 w-3" />
                     </a>
                   )}
@@ -502,6 +559,42 @@ export default function ConnectionsPage() {
                     </div>
                   ))}
                 </div>
+
+                {setupPlatform.id === 'telegram' && (
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => void discoverChats()}
+                      disabled={discovering}
+                      className="inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 py-1.5 text-[12px] text-white/70 hover:bg-white/10 disabled:opacity-50"
+                    >
+                      {discovering ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+                      Find my channels
+                    </button>
+                    {discoveredChats.length > 0 && (
+                      <div className="mt-3 space-y-2">
+                        <p className="text-[11px] text-white/35">Pick the one the bot should post in:</p>
+                        {discoveredChats.map((chat) => (
+                          <button
+                            key={chat.id}
+                            type="button"
+                            onClick={() => setQuickValues((current) => ({ ...current, chatId: chat.id }))}
+                            className={clsx(
+                              'flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left text-[12px] transition-colors',
+                              quickValues.chatId === chat.id ? 'border-[#00d4aa]/50 bg-[#00d4aa]/10' : 'border-white/10 bg-black/20 hover:border-white/20',
+                            )}
+                          >
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/5 text-[10px] font-bold text-white/70">
+                              {chat.type === 'channel' ? 'CH' : chat.type === 'group' ? 'GR' : 'DM'}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate font-medium">{chat.name}</span>
+                            <span className="shrink-0 font-mono text-[10px] text-white/35">{chat.id}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <p className="text-[11px] leading-5 text-white/35">
                   The credential is checked with {setupConnector.name} before it is stored, and it never leaves this
