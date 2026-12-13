@@ -4,15 +4,18 @@ import { listPlatformConfigurationStatuses } from '../../../lib/oauth/client'
 import { prisma } from '../../../lib/prisma'
 import { resourceIdSchema } from '../../../lib/validation'
 import { getWorkspaceUser } from '../../../lib/workspace'
+import { PLATFORM_CATALOG } from '../../../src/lib/platform-catalog'
 
 const accountSelect = {
   id: true,
   provider: true,
   providerAccountId: true,
-  account_name: true,
-  account_handle: true,
+  accountName: true,
+  accountHandle: true,
+  tokenContext: true,
+  pageId: true,
   scope: true,
-  expires_at: true,
+  expiresAt: true,
   createdAt: true,
   updatedAt: true,
 } as const
@@ -26,7 +29,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const user = await getWorkspaceUser(req, res)
 
     if (req.method === 'GET') {
-      const accounts = await prisma.account.findMany({
+      const accounts = await prisma.socialAccount.findMany({
         where: { userId: user.id },
         select: accountSelect,
         orderBy: { createdAt: 'desc' },
@@ -36,20 +39,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           id: account.id,
           provider: account.provider,
           providerAccountId: account.providerAccountId,
-          accountName: account.account_name,
-          accountHandle: account.account_handle,
+          accountName: account.accountName,
+          accountHandle: account.accountHandle,
+          accountContext: account.tokenContext,
           scope: account.scope,
-          expiresAt: account.expires_at ? new Date(account.expires_at * 1000).toISOString() : null,
+          expiresAt: account.expiresAt ? account.expiresAt.toISOString() : null,
           createdAt: account.createdAt.toISOString(),
           updatedAt: account.updatedAt.toISOString(),
         })),
-        platforms: listPlatformConfigurationStatuses(),
+        platforms: listPlatformConfigurationStatuses(PLATFORM_CATALOG.map((platform) => platform.id)),
       })
     }
 
     if (req.method === 'DELETE') {
       const query = deleteQuerySchema.parse(req.query)
-      const result = await prisma.account.deleteMany({
+      const result = await prisma.socialAccount.deleteMany({
         where: { id: query.id, userId: user.id },
       })
       if (result.count === 0) return res.status(404).json({ error: 'Account not found' })
