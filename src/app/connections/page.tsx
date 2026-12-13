@@ -30,10 +30,16 @@ interface ConnectedAccount {
   createdAt: string
 }
 
+interface PlatformState {
+  supported: boolean
+  configured: boolean
+  connectionType?: string
+}
+
 interface AccountsResponse {
   accounts: ConnectedAccount[]
   configured?: string[]
-  platforms?: Record<string, { supported: boolean; configured: boolean }>
+  platforms?: Record<string, PlatformState>
 }
 
 async function readError(response: Response) {
@@ -46,20 +52,20 @@ async function readError(response: Response) {
 }
 
 function formatExpiry(value: string | null) {
-  if (!value) return 'No expiry reported'
+  if (!value) return 'no reported expiry'
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'No expiry reported'
-  return new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(date)
+  if (Number.isNaN(date.getTime())) return 'no reported expiry'
+  return `expires ${new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(date)}`
 }
 
 export default function ConnectionsPage() {
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([])
   const [configured, setConfigured] = useState<Set<string>>(new Set())
+  const [platformStates, setPlatformStates] = useState<Record<string, PlatformState>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
-  const [tier, setTier] = useState('all')
-  const [status, setStatus] = useState<'all' | 'connected' | 'available'>('all')
+  const [tab, setTab] = useState<string>('connected')
   const [setupPlatform, setSetupPlatform] = useState<PlatformDefinition | null>(null)
   const [disconnectTarget, setDisconnectTarget] = useState<ConnectedAccount | null>(null)
   const [disconnecting, setDisconnecting] = useState(false)
@@ -72,7 +78,11 @@ export default function ConnectionsPage() {
       if (!response.ok) throw new Error(await readError(response))
       const data: AccountsResponse = await response.json()
       setAccounts(data.accounts || [])
-      const configuredList = data.configured || Object.entries(data.platforms || {}).filter(([, value]) => value?.configured).map(([key]) => key)
+      setPlatformStates(data.platforms || {})
+      const configuredList = data.configured
+        ?? Object.entries(data.platforms || {})
+          .filter(([, value]) => value?.configured)
+          .map(([key]) => key)
       setConfigured(new Set(configuredList))
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Could not load connections.')
@@ -81,7 +91,7 @@ export default function ConnectionsPage() {
     }
   }, [])
 
-  useEffect(() => { void load() }, [])
+  useEffect(() => { void load() }, [load])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -96,9 +106,9 @@ export default function ConnectionsPage() {
     const oauthError = params.get('error')
     if (oauthError) {
       const messages: Record<string, string> = {
-        not_configured: 'Add the provider credentials to .env.local, then restart the app.',
+        not_configured: 'This provider is not enabled in this workspace yet.',
         invalid_state: 'The authorization session expired. Please try connecting again.',
-        connection_failed: 'The provider could not complete authorization. Check the credentials and callback URL.',
+        connection_failed: 'The provider could not complete the authorization. Check the credentials and callback URL.',
         access_denied: 'Authorization was cancelled. No account was connected.',
         unknown_platform: 'This platform does not have a connection adapter.',
         invalid_callback: 'The provider returned an incomplete authorization response.',
@@ -116,23 +126,53 @@ export default function ConnectionsPage() {
   const visiblePlatforms = useMemo(() => {
     const term = search.trim().toLowerCase()
     return PLATFORM_CATALOG.filter((platform) => {
-      if (tier !== 'all' && platform.tier !== Number(tier)) return false
-      const connected = Boolean(accountsByPlatform[platform.id]?.length)
-      if (status === 'connected' && !connected) return false
-      if (status === 'available' && connected) return false
-      return !term || platform.name.toLowerCase().includes(term) || platform.description.toLowerCase().includes(term)
+      if (!term) return true
+      return platform.name.toLowerCase().includes(term) || platform.description.toLowerCase().includes(term)
     })
-  }, [accountsByPlatform, search, status, tier])
+  }, [search])
 
   const connectedCount = Object.keys(accountsByPlatform).length
   const readyCount = OAUTH_PLATFORM_IDS.size
 
+  const tabs = useMemo(() => {
+    const entries: { id: string; label: string; platforms: PlatformDefinition[] }[] = [
+      {
+        id: 'connected',
+        label: 'Connected',
+        platforms: visiblePlatforms.filter((platform) => Boolean(accountsByPlatform[platform.id]?.length)),
+      },
+    ]
+    for (const [tier, label] of Object.entries(TIER_LABELS)) {
+      entries.push({
+        id: `tier-${tier}`,
+        label,
+        platforms: visiblePlatforms.filter((platform) => platform.tier === Number(tier)),
+      })
+    }
+    return entries
+  }, [visiblePlatforms, accountsByPlatform])
+
+  const activeTab = tabs.find((entry) => entry.id === tab) ?? tabs[0]
+  const listedPlatforms = activeTab?.platforms ?? []
+
+  function isSupported(platform: PlatformDefinition) {
+    return platformStates[platform.id]?.supported ?? OAUTH_PLATFORM_IDS.has(platform.id)
+  }
+
+  function isConfigured(platform: PlatformDefinition) {
+    return platformStates[platform.id]?.configured ?? configured.has(platform.id)
+  }
+
+  /**
+   * Starts the provider's own authorization page. The user signs in on the
+   * provider's site and comes back, so no credentials are ever typed here.
+   */
   function connect(platform: PlatformDefinition) {
-    if (!OAUTH_PLATFORM_IDS.has(platform.id)) {
+    if (!isSupported(platform)) {
       setSetupPlatform(platform)
       return
     }
-    if (!configured.has(platform.id)) {
+    if (!isConfigured(platform)) {
       setSetupPlatform(platform)
       return
     }
@@ -182,7 +222,10 @@ export default function ConnectionsPage() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-[-0.025em]">Connections</h1>
-          <p className="mt-1 max-w-2xl text-[13px] leading-5 text-white/50">Manage social accounts through real provider authorization. Credentials and tokens stay in your local workspace.</p>
+          <p className="mt-1 max-w-2xl text-[13px] leading-5 text-white/50">
+            Connect your accounts and publish from Bolo Poster. You sign in on the provider's own page, so your
+            password never touches this app.
+          </p>
         </div>
         <div className="flex items-center gap-4 text-[12px] text-white/45">
           <span className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-[#00d4aa]" />{connectedCount} connected</span>
@@ -195,105 +238,163 @@ export default function ConnectionsPage() {
           <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#5ee7c6]" />
           <div>
             <p className="text-[13px] font-medium text-white/85">Local-first account storage</p>
-            <p className="mt-1 text-[12px] leading-5 text-white/45">OAuth tokens are stored in your local SQLite database. They are never sent to a Bolo Poster cloud service. Keep your <code className="rounded bg-white/5 px-1 py-0.5 font-mono text-[11px]">.env.local</code> and <code className="rounded bg-white/5 px-1 py-0.5 font-mono text-[11px]">data/</code> directory private.</p>
+            <p className="mt-1 text-[12px] leading-5 text-white/45">Tokens are stored in your local SQLite database. They are never sent to a Bolo Poster cloud service. Keep your <code className="rounded bg-white/5 px-1 py-0.5 font-mono text-[11px]">.env.local</code> and <code className="rounded bg-white/5 px-1 py-0.5 font-mono text-[11px]">data/</code> directory private.</p>
           </div>
         </div>
       </div>
 
-      <div className="mt-6 flex flex-col gap-2 sm:flex-row">
+      {/* Tabs */}
+      <div className="mt-6 flex flex-wrap gap-2" role="tablist" aria-label="Platform categories">
+        {tabs.map((entry) => (
+          <button
+            key={entry.id}
+            role="tab"
+            aria-selected={activeTab?.id === entry.id}
+            onClick={() => setTab(entry.id)}
+            className={clsx(
+              'rounded-lg border px-3 py-1.5 text-[12px] font-medium transition-colors',
+              activeTab?.id === entry.id
+                ? 'border-[#00d4aa]/40 bg-[#00d4aa]/10 text-[#75e7c6]'
+                : 'border-white/10 bg-white/[0.03] text-white/50 hover:border-white/20 hover:text-white/80',
+            )}
+          >
+            {entry.label}
+            <span className="ml-1.5 text-[10px] text-white/30">{entry.platforms.length}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
         <label className="relative flex min-h-10 flex-1 items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 focus-within:border-[#00d4aa]/60">
           <Search className="h-4 w-4 text-white/35" /><span className="sr-only">Search platforms</span>
           <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search platforms" className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-white/35" />
         </label>
-        <select value={tier} onChange={(event) => setTier(event.target.value)} aria-label="Filter by category" className="min-h-10 rounded-lg border border-white/10 bg-[#141419] px-3 text-[13px] text-white/65">
-          <option value="all">All categories</option>{Object.entries(TIER_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-        <select value={status} onChange={(event) => setStatus(event.target.value as typeof status)} aria-label="Filter by connection status" className="min-h-10 rounded-lg border border-white/10 bg-[#141419] px-3 text-[13px] text-white/65">
-          <option value="all">All statuses</option><option value="connected">Connected</option><option value="available">Not connected</option>
-        </select>
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-white/10 py-3 text-[11px] text-white/40">
-        <span><strong className="font-medium text-white/75">{readyCount}</strong> OAuth adapters available</span>
-        <span><strong className="font-medium text-white/75">{configured.size}</strong> configured</span>
-        <span><strong className="font-medium text-white/75">{PLATFORM_CATALOG.length - readyCount}</strong> catalog integrations awaiting an adapter</span>
+        <span><strong className="font-medium text-white/75">{readyCount}</strong> adapters</span>
+        <span><strong className="font-medium text-white/75">{configured.size}</strong> enabled</span>
+        <span><strong className="font-medium text-white/75">{PLATFORM_CATALOG.length - readyCount}</strong> planned</span>
       </div>
 
       {loading ? (
         <div className="mt-6 space-y-3">{Array.from({ length: 6 }).map((_, index) => <div key={index} className="h-32 animate-pulse rounded-xl border border-white/10 bg-white/5" />)}</div>
       ) : error ? (
         <div className="mt-8 rounded-xl border border-red-400/20 bg-red-400/5 p-8 text-center"><p className="text-sm text-red-200">{error}</p><button type="button" onClick={() => void load()} className="mt-4 rounded-lg border border-white/15 px-4 py-2 text-[13px] hover:bg-white/10">Try again</button></div>
-      ) : visiblePlatforms.length === 0 ? (
-        <div className="mt-8 rounded-xl border border-dashed border-white/15 py-14 text-center"><Search className="mx-auto h-8 w-8 text-white/20" /><p className="mt-3 text-sm text-white/50">No platforms match these filters.</p><button type="button" onClick={() => { setSearch(''); setTier('all'); setStatus('all') }} className="mt-4 text-[12px] text-[#5ee7c6] hover:underline">Clear filters</button></div>
+      ) : listedPlatforms.length === 0 ? (
+        <div className="mt-8 rounded-xl border border-dashed border-white/15 py-14 text-center"><Search className="mx-auto h-8 w-8 text-white/20" /><p className="mt-3 text-sm text-white/50">Nothing in this category yet.</p><button type="button" onClick={() => setSearch('')} className="mt-4 text-[12px] text-[#5ee7c6] hover:underline">Clear the search</button></div>
       ) : (
-        <div className="mt-7 space-y-8">
-          {Object.entries(TIER_LABELS).map(([tierNumber, label]) => {
-            const platforms = visiblePlatforms.filter((platform) => platform.tier === Number(tierNumber))
-            if (!platforms.length) return null
+        <div className="mt-7 space-y-3">
+          {listedPlatforms.map((platform) => {
+            const platformAccounts = accountsByPlatform[platform.id] || []
+            const isConnected = platformAccounts.length > 0
+            const supported = isSupported(platform)
+            const isConfiguredNow = isConfigured(platform)
             return (
-              <section key={tierNumber} aria-labelledby={`tier-${tierNumber}`}>
-                <div className="mb-3 flex items-center justify-between"><h2 id={`tier-${tierNumber}`} className="text-[13px] font-semibold text-white/75">{label}</h2><span className="text-[11px] text-white/30">{platforms.length} platforms</span></div>
-                <div className="space-y-3">
-                  {platforms.map((platform) => {
-                    const platformAccounts = accountsByPlatform[platform.id] || []
-                    const isConnected = platformAccounts.length > 0
-                    const supported = OAUTH_PLATFORM_IDS.has(platform.id)
-                    const isConfigured = configured.has(platform.id)
-                    return (
-                      <article key={platform.id} className="rounded-xl border border-white/10 bg-white/[0.025] p-4 transition-colors hover:border-white/20 md:p-5">
-                        <div className="flex flex-col gap-4 md:flex-row md:items-start">
-                          <div className="flex min-w-0 flex-1 items-start gap-3.5">
-                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 text-[12px] font-bold text-white" style={{ backgroundColor: `${platform.accent}22`, borderColor: `${platform.accent}55` }} aria-hidden="true">{platform.mark}</div>
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-2"><h3 className="text-[14px] font-semibold">{platform.name}</h3>{isConnected ? <span className="inline-flex items-center gap-1 rounded-full border border-[#00d4aa]/25 bg-[#00d4aa]/10 px-2 py-0.5 text-[9px] font-medium uppercase tracking-wide text-[#75e5c9]"><CheckCircle2 className="h-3 w-3" />Connected</span> : <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[9px] uppercase tracking-wide text-white/35">Not connected</span>}</div>
-                              <p className="mt-1 text-[12px] leading-5 text-white/45">{platform.description}</p>
-                              <p className="mt-1 text-[10px] text-white/25">{platform.limits}</p>
-                            </div>
-                          </div>
-                          <div className="flex shrink-0 flex-wrap items-center gap-2 md:justify-end">
-                            {isConnected ? (
-                              <button type="button" onClick={() => connect(platform)} disabled={!supported || !isConfigured} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/15 px-3 text-[12px] text-white/65 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"><Link2 className="h-3.5 w-3.5" />Connect another</button>
-                            ) : supported ? (
-                              <button type="button" onClick={() => connect(platform)} className={clsx('inline-flex min-h-9 items-center gap-2 rounded-lg px-3.5 text-[12px] font-semibold', isConfigured ? 'bg-[#00d4aa] text-[#06231d] hover:bg-[#5ee7c6]' : 'border border-[#00d4aa]/25 bg-[#00d4aa]/5 text-[#75e5c9] hover:bg-[#00d4aa]/10')}>{isConfigured ? <Link2 className="h-3.5 w-3.5" /> : <KeyRound className="h-3.5 w-3.5" />}{isConfigured ? 'Connect account' : 'Add credentials'}</button>
-                            ) : (
-                              <button type="button" onClick={() => setSetupPlatform(platform)} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-[12px] text-white/45 hover:bg-white/10 hover:text-white"><Settings2 className="h-3.5 w-3.5" />Integration details</button>
-                            )}
-                          </div>
-                        </div>
-                        {platformAccounts.length > 0 && (
-                          <div className="mt-4 space-y-2 border-t border-white/10 pt-3">
-                            {platformAccounts.map((account) => (
-                              <div key={account.id} className="flex flex-col gap-2 rounded-lg bg-black/15 px-3 py-2.5 sm:flex-row sm:items-center">
-                                <Check className="h-3.5 w-3.5 shrink-0 text-[#5ee7c6]" />
-                                <div className="min-w-0 flex-1"><p className="truncate text-[12px] font-medium text-white/80">{account.accountName || account.accountHandle || platform.name}</p><p className="mt-0.5 truncate text-[10px] text-white/35">{account.accountHandle ? `@${account.accountHandle.replace(/^@/, '')} · ` : ''}Token {account.expiresAt ? `expires ${formatExpiry(account.expiresAt)}` : 'has no reported expiry'}</p></div>
-                                <button type="button" onClick={() => setDisconnectTarget(account)} className="inline-flex items-center gap-1.5 self-start rounded-md px-2 py-1.5 text-[11px] text-white/40 hover:bg-red-400/10 hover:text-red-300 sm:self-auto"><Unlink2 className="h-3 w-3" />Disconnect</button>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </article>
-                    )
-                  })}
+              <article key={platform.id} className="rounded-xl border border-white/10 bg-white/[0.025] p-4 transition-colors hover:border-white/20 md:p-5">
+                <div className="flex flex-col gap-4 md:flex-row md:items-start">
+                  <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/15 text-[12px] font-bold text-white" style={{ backgroundColor: `${platform.accent}22`, borderColor: `${platform.accent}55` }} aria-hidden="true">{platform.mark}</div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-[14px] font-semibold">{platform.name}</h3>
+                        {isConnected
+                          ? <span className="inline-flex items-center gap-1 rounded-full border border-[#00d4aa]/25 bg-[#00d4aa]/10 px-2 py-0.5 text-[9px] font-medium uppercase tracking-wide text-[#75e7c9]"><CheckCircle2 className="h-3 w-3" />Connected</span>
+                          : supported && isConfiguredNow
+                            ? <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[9px] uppercase tracking-wide text-white/35">Ready to connect</span>
+                            : supported
+                              ? <span className="rounded-full border border-amber-500/20 bg-amber-500/10 px-2 py-0.5 text-[9px] uppercase tracking-wide text-amber-300/80">Not enabled</span>
+                              : <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[9px] uppercase tracking-wide text-white/35">Planned</span>}
+                      </div>
+                      <p className="mt-1 text-[12px] leading-5 text-white/45">{platform.description}</p>
+                      <p className="mt-1 text-[10px] text-white/25">{platform.limits}</p>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2 md:justify-end">
+                    {isConnected ? (
+                      <button type="button" onClick={() => connect(platform)} disabled={!supported || !isConfiguredNow} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/15 px-3 text-[12px] text-white/65 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"><Link2 className="h-3.5 w-3.5" />Connect another</button>
+                    ) : supported ? (
+                      <button type="button" onClick={() => connect(platform)} className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-[#00d4aa] px-3.5 text-[12px] font-semibold text-[#06231d] hover:bg-[#5ee7c6]">
+                        <Link2 className="h-3.5 w-3.5" />Connect
+                      </button>
+                    ) : (
+                      <button type="button" onClick={() => setSetupPlatform(platform)} className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-white/10 px-3 text-[12px] text-white/45 hover:bg-white/10 hover:text-white"><Settings2 className="h-3.5 w-3.5" />Details</button>
+                    )}
+                  </div>
                 </div>
-              </section>
+                {platformAccounts.length > 0 && (
+                  <div className="mt-4 space-y-2 border-t border-white/10 pt-3">
+                    {platformAccounts.map((account) => (
+                      <div key={account.id} className="flex flex-col gap-2 rounded-lg bg-black/15 px-3 py-2.5 sm:flex-row sm:items-center">
+                        <Check className="h-3.5 w-3.5 shrink-0 text-[#5ee7c6]" />
+                        <div className="min-w-0 flex-1"><p className="truncate text-[12px] font-medium text-white/80">{account.accountName || account.accountHandle || platform.name}</p><p className="mt-0.5 truncate text-[10px] text-white/35">{account.accountHandle ? `@${account.accountHandle.replace(/^@/, '')} · ` : ''}Token {formatExpiry(account.expiresAt)}</p></div>
+                        <button type="button" onClick={() => setDisconnectTarget(account)} className="inline-flex items-center gap-1.5 self-start rounded-md px-2 py-1.5 text-[11px] text-white/40 hover:bg-red-400/10 hover:text-red-300 sm:self-auto"><Unlink2 className="w-3 h-3" />Disconnect</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </article>
             )
           })}
         </div>
       )}
 
-      <Dialog open={Boolean(setupPlatform)} onClose={() => setSetupPlatform(null)} title={setupPlatform ? `${setupPlatform.name} setup` : 'Platform setup'} description={setupPlatform && OAUTH_PLATFORM_IDS.has(setupPlatform.id) ? 'This adapter is ready. Add provider credentials to enable authorization.' : 'This platform is in the catalog, but a publishing adapter has not been implemented yet.'}>
+      <Dialog
+        open={Boolean(setupPlatform)}
+        onClose={() => setSetupPlatform(null)}
+        title={setupPlatform ? `${setupPlatform.name} setup` : 'Platform setup'}
+        description={setupPlatform?.description}
+      >
         {setupPlatform && (
           <div className="space-y-5 p-5">
-            {OAUTH_PLATFORM_IDS.has(setupPlatform.id) ? (
+            {isSupported(setupPlatform) ? (
               <>
-                <div className="rounded-xl border border-[#00d4aa]/15 bg-[#00d4aa]/[0.04] p-4"><p className="text-[12px] leading-5 text-white/55">Create an OAuth app with the provider, add these values to <code className="font-mono text-[#75e5c9]">.env.local</code>, then restart the app.</p><div className="mt-3 space-y-1.5">{setupPlatform.envVars.map((name) => <div key={name} className="flex items-center justify-between gap-3 rounded-lg bg-black/20 px-3 py-2"><code className="text-[11px] text-white/70">{name}</code><span className="text-[10px] text-white/25">required</span></div>)}</div></div>
-                <div><p className="text-[11px] font-medium uppercase tracking-wider text-white/35">Authorized redirect URI</p><code className="mt-2 block break-all rounded-lg border border-white/10 bg-black/20 p-3 font-mono text-[11px] leading-5 text-[#75e5c9]">{window.location.origin}/api/oauth/{setupPlatform.id}/callback</code></div>
-                <div className="flex items-start gap-2 text-[11px] leading-5 text-white/40"><AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />Some providers require app review or a business account before publishing permissions are granted.</div>
+                <div className="rounded-xl border border-amber-500/20 bg-amber-500/[0.06] p-4">
+                  <p className="text-[13px] font-medium text-white/85">{setupPlatform.name} is not enabled in this workspace yet</p>
+                  <p className="mt-1 text-[12px] leading-5 text-white/50">
+                    The person who runs this Bolo Poster workspace enables it once. After that, connecting takes one
+                    click and opens the {setupPlatform.name} sign in page — no developer account, no keys, no passwords.
+                  </p>
+                </div>
+                <details className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                  <summary className="cursor-pointer text-[12px] font-medium text-white/70">Setup for the workspace owner</summary>
+                  <div className="mt-3 space-y-3">
+                    <p className="text-[12px] leading-5 text-white/50">Add these values to the environment of the workspace:</p>
+                    <div className="space-y-1.5">
+                      {setupPlatform.envVars.map((name) => (
+                        <div key={name} className="flex items-center justify-between gap-3 rounded-lg bg-black/20 px-3 py-2">
+                          <code className="text-[11px] text-white/70">{name}</code>
+                          <span className="text-[10px] text-white/25">required</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-medium uppercase tracking-wider text-white/35">Authorized redirect URI</p>
+                      <code className="mt-2 block break-all rounded-lg border border-white/10 bg-black/20 p-3 font-mono text-[11px] leading-5 text-[#75e7c6]">
+                        {typeof window !== 'undefined' ? `${window.location.origin}/api/oauth/${setupPlatform.id}/callback` : ''}
+                      </code>
+                    </div>
+                    <div className="flex items-start gap-2 text-[11px] leading-5 text-white/40">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />Some providers require app review or a business account before publishing permissions are granted.
+                    </div>
+                  </div>
+                </details>
               </>
             ) : (
-              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4"><p className="text-[12px] leading-5 text-white/55">Bolo Poster lists {setupPlatform.name} so you can plan around it, but connecting it would currently be a dead end. A provider-specific OAuth and publishing adapter must be added before this button can perform a real connection.</p><p className="mt-3 text-[11px] leading-5 text-white/35">Suggested credential names: {setupPlatform.envVars.join(', ') || 'provider client ID and secret'}.</p></div>
+              <div className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+                <p className="text-[12px] leading-5 text-white/55">
+                  {setupPlatform.name} is on the list of platforms to support, but the connector is not built yet, so
+                  connecting it would be a dead end.
+                </p>
+              </div>
             )}
-            <div className="flex justify-end gap-2 border-t border-white/10 pt-4"><button type="button" onClick={() => setSetupPlatform(null)} className="rounded-lg px-4 py-2 text-[13px] text-white/55 hover:bg-white/10">Close</button>{OAUTH_PLATFORM_IDS.has(setupPlatform.id) && <button type="button" onClick={() => void copySetup()} className="inline-flex items-center gap-2 rounded-lg bg-[#00d4aa] px-4 py-2 text-[13px] font-semibold text-[#06231d] hover:bg-[#5ee7c6]"><Clipboard className="h-3.5 w-3.5" />Copy checklist</button>}</div>
+
+            <div className="flex justify-end gap-2 border-t border-white/10 pt-4">
+              <button type="button" onClick={() => setSetupPlatform(null)} className="rounded-lg px-4 py-2 text-[13px] text-white/55 hover:bg-white/10">Close</button>
+              {isSupported(setupPlatform) && (
+                <button type="button" onClick={() => void copySetup()} className="inline-flex items-center gap-2 rounded-lg bg-[#00d4aa] px-4 py-2 text-[13px] font-semibold text-[#06231d] hover:bg-[#5ee7c6]"><Clipboard className="h-3.5 w-3.5" />Copy checklist</button>
+              )}
+            </div>
           </div>
         )}
       </Dialog>
@@ -301,7 +402,7 @@ export default function ConnectionsPage() {
       <Dialog open={Boolean(disconnectTarget)} onClose={() => !disconnecting && setDisconnectTarget(null)} title="Disconnect this account?" description="Bolo Poster will remove the locally stored authorization. You can reconnect it later.">
         <div className="p-5">
           {disconnectTarget && <div className="flex items-center gap-3 rounded-lg bg-white/5 p-3"><Lock className="h-4 w-4 text-white/40" /><div className="min-w-0"><p className="truncate text-[13px] font-medium">{disconnectTarget.accountName || disconnectTarget.accountHandle || disconnectTarget.provider}</p><p className="mt-0.5 text-[10px] text-white/35">Only the local token will be removed.</p></div></div>}
-          <div className="mt-5 flex justify-end gap-2"><button type="button" disabled={disconnecting} onClick={() => setDisconnectTarget(null)} className="rounded-lg px-4 py-2 text-[13px] text-white/55 hover:bg-white/10">Keep connected</button><button type="button" disabled={disconnecting} onClick={() => void disconnect()} className="inline-flex items-center gap-2 rounded-lg bg-red-400 px-4 py-2 text-[13px] font-semibold text-[#2b0909] hover:bg-red-300 disabled:opacity-50">{disconnecting && <Loader2 className="h-4 w-4 animate-spin" />}Disconnect</button></div>
+          <div className="mt-5 flex justify-end gap-2"><button type="button" disabled={disconnecting} onClick={() => setDisconnectTarget(null)} className="rounded-lg px-4 py-2 text-[13px] text-white/55 hover:bg-white/10">Keep connected</button><button type="button" disabled={disconnecting} onClick={() => void disconnect()} className="inline-flex items-center gap-2 rounded-lg bg-red-400 px-4 py-2 text-[13px] font-semibold text-[#2b0909] hover:bg-red-300 disabled:opacity-50">{disconnecting && <Loader2 className="w-4 h-4 animate-spin" />}Disconnect</button></div>
         </div>
       </Dialog>
     </div>
