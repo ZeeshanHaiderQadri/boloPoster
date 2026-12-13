@@ -62,6 +62,7 @@ interface QuickConnector {
   name: string
   requirement: string
   guide: string
+  steps?: string[]
   docs?: string
   fields: QuickField[]
 }
@@ -304,7 +305,13 @@ export default function ConnectionsPage() {
         body: JSON.stringify({ platform: setupPlatform.id, values: quickValues }),
       })
       if (!response.ok) throw new Error(await readError(response))
-      toast.success(`${setupPlatform.name} connected.`)
+      const data = await response.json()
+      const count = data.count ?? data.connections?.length ?? 1
+      toast.success(
+        count > 1
+          ? `${setupPlatform.name} connected. ${count} targets are ready to post to.`
+          : `${setupPlatform.name} connected.`,
+      )
       setSetupPlatform(null)
       await load()
     } catch (connectError) {
@@ -417,10 +424,18 @@ export default function ConnectionsPage() {
         </label>
       </div>
 
-      <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-y border-white/10 py-3 text-[11px] text-white/40">
-        <span><strong className="font-medium text-white/75">{enabledProviderCount}/{oauthProviderCount}</strong> sign in providers ready</span>
-        <span><strong className="font-medium text-white/75">{tokenProviderCount}</strong> connect with a token</span>
-        <span><strong className="font-medium text-white/75">{connectedCount}</strong> connected</span>
+      <div className="mt-5 space-y-1 border-y border-white/10 py-3 text-[11px] text-white/40">
+        <p>
+          <strong className="font-medium text-white/75">{enabledProviderCount} of {oauthProviderCount}</strong> sign in providers are enabled for this workspace.
+          The person who runs the workspace enables them once, then everyone connects with one click on the provider's own page.
+        </p>
+        <p>
+          <strong className="font-medium text-white/75">{tokenProviderCount}</strong> platforms work with one credential instead: a bot token, an app password or an api key.
+          One credential can open several channels at once.
+        </p>
+        <p>
+          <strong className="font-medium text-white/75">{connectedCount}</strong> connected so far.
+        </p>
       </div>
 
       {loading ? (
@@ -512,8 +527,18 @@ export default function ConnectionsPage() {
                 <div className="rounded-xl border border-[#00d4aa]/20 bg-[#00d4aa]/[0.05] p-4">
                   <p className="text-[13px] font-medium text-white/85">{setupConnector.requirement}</p>
                   <p className="mt-1 text-[12px] leading-5 text-white/50">{setupConnector.guide}</p>
+                  {(setupConnector.steps?.length ?? 0) > 0 && (
+                    <ol className="mt-3 space-y-1.5">
+                      {(setupConnector.steps ?? []).map((step, index) => (
+                        <li key={step} className="flex gap-2 text-[12px] leading-5 text-white/60">
+                          <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-white/10 text-[9px] font-bold text-white/70">{index + 1}</span>
+                          {step}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
                   {setupConnector.docs && (
-                    <a href={setupConnector.docs} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-[12px] text-[#5ee7c6] hover:underline">
+                    <a href={setupConnector.docs} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-1 text-[12px] text-[#5ee7c6] hover:underline">
                       Where do I get this? <ExternalLink className="h-3 w-3" />
                     </a>
                   )}
