@@ -5,18 +5,33 @@ import { motion } from 'framer-motion'
 import {
   AlertCircle,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
-  GripVertical,
+  FileText,
+  FolderOpen,
   Image as ImageIcon,
+  Link2,
   Loader2,
+  Paperclip,
+  Plus,
   RotateCw,
+  Save,
   Send,
   Sparkles,
+  Trash2,
+  Upload,
   Wand2,
+  X,
 } from 'lucide-react'
 import clsx from 'clsx'
 import { toast } from 'sonner'
+import { Dialog } from '@/components/ui/dialog'
 import { PLATFORM_CATALOG } from '@/lib/platform-catalog'
+import { templatesByCategory, type StudioTemplate } from '@/lib/studio/templates'
+
+type StudioMode = 'post' | 'text' | 'image' | 'html'
 
 interface AiModel {
   id: string
@@ -41,43 +56,48 @@ interface ConnectedAccount {
   accountHandle: string | null
 }
 
+interface LibraryFile {
+  id: string
+  name: string
+  type: string
+  url: string
+  mimeType: string
+}
+
+interface Draft {
+  id: string
+  title: string | null
+  content: string
+  mode: string
+  html: string | null
+  imageUrl: string | null
+  tone: string | null
+  platforms: string[]
+  updatedAt: string
+}
+
+interface Attachment {
+  url: string
+  name: string
+  kind: 'image' | 'video' | 'document'
+}
+
 interface GeneratedResult {
   platform: string
   content?: string
+  html?: string
   image?: { url?: string; data?: string; mimeType: string }
   error?: string
+  published?: 'PUBLISHING' | 'PUBLISHED' | 'FAILED'
+  publishError?: string
 }
 
-const PROMPT_TEMPLATES = [
-  {
-    id: 'launch',
-    label: 'Product Launch',
-    prompt: 'Announce a new product. Say what it does, who it is for and what makes it different. End with one clear call to action.',
-  },
-  {
-    id: 'thread',
-    label: 'X Thread',
-    prompt: 'Write a thread of about six posts. The first post hooks, the middle posts carry the value, the last one asks for a reply.',
-  },
-  {
-    id: 'carousel',
-    label: 'LinkedIn Carousel',
-    prompt: 'Write a carousel of about six slides. Give every slide a title and two short bullets.',
-  },
-  {
-    id: 'reel',
-    label: 'Reel / TikTok Script',
-    prompt: 'Write a script for a thirty second video. Hook in the first three seconds, then the payoff, then the call to action. Include visual cues.',
-  },
-  {
-    id: 'repurpose',
-    label: 'Cross-Platform Repurpose',
-    prompt: 'Rewrite the content that is given below for this platform. Keep the core message and change the format, the length and the tone for the platform.',
-  },
+const MODES: { id: StudioMode; label: string; hint: string }[] = [
+  { id: 'post', label: 'Post with image', hint: 'Text and an image in one post' },
+  { id: 'text', label: 'Text only', hint: 'Just the words' },
+  { id: 'image', label: 'Image only', hint: 'A picture without words' },
+  { id: 'html', label: 'HTML', hint: 'A built document with a preview' },
 ]
-
-const PLATFORM_BY_ID = new Map(PLATFORM_CATALOG.map((platform) => [platform.id, platform]))
-const SPLIT_STORAGE_KEY = 'bolo-studio-split'
 
 async function readError(response: Response) {
   try {
@@ -89,109 +109,81 @@ async function readError(response: Response) {
 }
 
 export default function StudioPage() {
+  const [mode, setMode] = useState<StudioMode>('post')
   const [models, setModels] = useState<AiModel[]>([])
   const [providers, setProviders] = useState<AiProvider[]>([])
-  const [accounts, setAccounts] = useState<ConnectedAccount[]>([])
-  const [mode, setMode] = useState<'text' | 'image'>('text')
   const [modelId, setModelId] = useState('')
+  const [imageModelId, setImageModelId] = useState('')
+  const [modelOpen, setModelOpen] = useState(false)
+  const [attachOpen, setAttachOpen] = useState(false)
+  const [attachTab, setAttachTab] = useState<'library' | 'url'>('library')
+  const [files, setFiles] = useState<LibraryFile[]>([])
+  const [accounts, setAccounts] = useState<ConnectedAccount[]>([])
+  const [drafts, setDrafts] = useState<Draft[]>([])
+  const [draftOpen, setDraftOpen] = useState(false)
+
   const [prompt, setPrompt] = useState('')
   const [tone, setTone] = useState('')
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [wrapText, setWrapText] = useState(true)
+  const [wrapPosition, setWrapPosition] = useState<'top' | 'center' | 'bottom'>('center')
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([])
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([])
-  const [platformSearch, setPlatformSearch] = useState('')
   const [results, setResults] = useState<GeneratedResult[]>([])
   const [generating, setGenerating] = useState(false)
-  const [loading, setLoading] = useState(true)
+  const [publishing, setPublishing] = useState<string | null>(null)
   const [error, setError] = useState('')
-
-  const [split, setSplit] = useState(50)
-  const containerRef = useRef<HTMLDivElement>(null)
-  const draggingRef = useRef(false)
-
-  useEffect(() => {
-    const stored = Number(window.localStorage.getItem(SPLIT_STORAGE_KEY))
-    if (Number.isFinite(stored) && stored >= 20 && stored <= 80) setSplit(stored)
-  }, [])
+  const [templateCategory, setTemplateCategory] = useState(templatesByCategory()[0]?.category ?? 'Launch')
+  const [htmlPreview, setHtmlPreview] = useState(true)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const sliderRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async () => {
-    setLoading(true)
     setError('')
     try {
-      const [modelResponse, accountResponse] = await Promise.all([
+      const [modelResponse, accountResponse, fileResponse, draftResponse] = await Promise.all([
         fetch('/api/ai/models', { cache: 'no-store' }),
         fetch('/api/oauth/accounts', { cache: 'no-store' }),
+        fetch('/api/files?type=image', { cache: 'no-store' }),
+        fetch('/api/drafts', { cache: 'no-store' }),
       ])
-      if (!modelResponse.ok) throw new Error(await readError(modelResponse))
-      if (!accountResponse.ok) throw new Error(await readError(accountResponse))
 
-      const modelData = await modelResponse.json()
-      const accountData = await accountResponse.json()
-      setModels(modelData.models || [])
-      setProviders(modelData.providers || [])
-      setAccounts(accountData.accounts || [])
-
-      const first = (modelData.models || []).find((model: AiModel) => model.type === 'text')
-      if (first) setModelId(first.id)
+      if (modelResponse.ok) {
+        const data = await modelResponse.json()
+        setModels(data.models || [])
+        setProviders(data.providers || [])
+        const firstText = (data.models || []).find((model: AiModel) => model.type === 'text')
+        const firstImage = (data.models || []).find((model: AiModel) => model.type === 'image')
+        setModelId((current) => current || firstText?.id || '')
+        setImageModelId((current) => current || firstImage?.id || '')
+      }
+      if (accountResponse.ok) {
+        const data = await accountResponse.json()
+        setAccounts(data.accounts || [])
+      }
+      if (fileResponse.ok) {
+        const data = await fileResponse.json()
+        setFiles(data.files || [])
+      }
+      if (draftResponse.ok) {
+        const data = await draftResponse.json()
+        setDrafts(data.drafts || [])
+      }
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : 'Could not load the studio.')
-    } finally {
-      setLoading(false)
     }
   }, [])
 
   useEffect(() => { void load() }, [load])
 
-  const availableModels = useMemo(
-    () => models.filter((model) => model.type === mode),
-    [models, mode],
+  const textModels = useMemo(() => models.filter((model) => model.type === 'text'), [models])
+  const imageModels = useMemo(() => models.filter((model) => model.type === 'image'), [models])
+  const activeModel = models.find((model) => model.id === (mode === 'image' ? imageModelId : modelId))
+  const templateGroups = useMemo(() => templatesByCategory(), [])
+  const connectedPlatforms = useMemo(
+    () => new Set(accounts.map((account) => account.provider)),
+    [accounts],
   )
-
-  useEffect(() => {
-    if (!availableModels.length) return
-    if (!availableModels.some((model) => model.id === modelId)) {
-      setModelId(availableModels[0].id)
-    }
-  }, [availableModels, modelId])
-
-  const providerStatus = useMemo(
-    () => new Map(providers.map((provider) => [provider.id, provider])),
-    [providers],
-  )
-
-  function updateSplit(next: number) {
-    const clamped = Math.min(80, Math.max(20, Math.round(next)))
-    setSplit(clamped)
-    window.localStorage.setItem(SPLIT_STORAGE_KEY, String(clamped))
-  }
-
-  function onPointerDown(event: React.PointerEvent<HTMLDivElement>) {
-    draggingRef.current = true
-    event.currentTarget.setPointerCapture(event.pointerId)
-  }
-
-  function onPointerMove(event: React.PointerEvent<HTMLDivElement>) {
-    if (!draggingRef.current || !containerRef.current) return
-    const rect = containerRef.current.getBoundingClientRect()
-    updateSplit(((event.clientX - rect.left) / rect.width) * 100)
-  }
-
-  function onPointerUp(event: React.PointerEvent<HTMLDivElement>) {
-    draggingRef.current = false
-    event.currentTarget.releasePointerCapture?.(event.pointerId)
-  }
-
-  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'ArrowLeft') {
-      event.preventDefault()
-      updateSplit(split - 2)
-    } else if (event.key === 'ArrowRight') {
-      event.preventDefault()
-      updateSplit(split + 2)
-    } else if (event.key === 'Home') {
-      event.preventDefault()
-      updateSplit(50)
-    }
-  }
 
   function toggleAccount(id: string) {
     setSelectedAccounts((current) =>
@@ -199,63 +191,80 @@ export default function StudioPage() {
     )
   }
 
-  function togglePlatform(platformId: string) {
+  function togglePlatform(id: string) {
     setSelectedPlatforms((current) =>
-      current.includes(platformId)
-        ? current.filter((id) => id !== platformId)
-        : [...current, platformId],
+      current.includes(id) ? current.filter((platformId) => platformId !== id) : [...current, id],
     )
   }
 
-  const connectedPlatforms = useMemo(
-    () => new Set(accounts.map((account) => account.provider)),
-    [accounts],
-  )
+  function applyTemplate(template: StudioTemplate) {
+    setPrompt(template.prompt)
+    toast.success(`${template.label} template applied.`)
+  }
 
-  const visiblePlatforms = useMemo(() => {
-    const term = platformSearch.trim().toLowerCase()
-    return PLATFORM_CATALOG.filter((platform) => {
-      if (!term) return true
-      return platform.name.toLowerCase().includes(term) || platform.description.toLowerCase().includes(term)
-    }).slice(0, 24)
-  }, [platformSearch])
+  function addAttachment(attachment: Attachment) {
+    setAttachments((current) => [...current.filter((entry) => entry.url !== attachment.url), attachment])
+    setAttachOpen(false)
+  }
 
-  const targetPlatforms = useMemo(
-    () => Array.from(new Set([
-      ...selectedPlatforms,
-      ...selectedAccounts
-        .map((id) => accounts.find((account) => account.id === id)?.provider)
-        .filter((provider): provider is string => Boolean(provider)),
-    ])),
-    [selectedPlatforms, selectedAccounts, accounts],
-  )
+  async function uploadFile(file: File) {
+    const body = new FormData()
+    body.append('file', file)
+    try {
+      const response = await fetch('/api/files', { method: 'POST', body })
+      if (!response.ok) throw new Error(await readError(response))
+      const data = await response.json()
+      const stored = data.file as LibraryFile
+      setFiles((current) => [stored, ...current])
+      addAttachment({
+        url: stored.url,
+        name: stored.name,
+        kind: stored.type === 'video' ? 'video' : stored.type === 'image' ? 'image' : 'document',
+      })
+      toast.success(`${stored.name} attached.`)
+    } catch (uploadError) {
+      toast.error(uploadError instanceof Error ? uploadError.message : 'The file could not be uploaded.')
+    }
+  }
 
   async function generate() {
     if (!prompt.trim()) {
       toast.error('Describe what you want to write about.')
       return
     }
-    if (!modelId) {
-      toast.error('No model is available. Connect one in Settings.')
+    const model = mode === 'image' ? imageModelId : modelId
+    if (!model) {
+      toast.error(mode === 'image' ? 'No image model is configured.' : 'No model is configured.')
       return
     }
-    if (!targetPlatforms.length) {
-      toast.error('Choose at least one account to write for.')
+
+    const platforms = Array.from(new Set([
+      ...selectedPlatforms,
+      ...selectedAccounts
+        .map((id) => accounts.find((account) => account.id === id)?.provider)
+        .filter((provider): provider is string => Boolean(provider)),
+    ]))
+    if (!platforms.length) {
+      toast.error('Choose a platform to write for.')
       return
     }
 
     setGenerating(true)
     setResults([])
     try {
+      const image = attachments.find((attachment) => attachment.kind === 'image')
       const response = await fetch('/api/ai/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: modelId,
+          model,
           prompt,
           mode,
-          platforms: targetPlatforms,
+          platforms,
           tone: tone.trim() || undefined,
+          imageUrl: mode === 'post' ? image?.url : undefined,
+          wrapText: mode === 'post' ? wrapText : undefined,
+          wrapPosition: mode === 'post' ? wrapPosition : undefined,
         }),
       })
       if (!response.ok) throw new Error(await readError(response))
@@ -271,28 +280,26 @@ export default function StudioPage() {
     }
   }
 
-  async function copyResult(result: GeneratedResult) {
-    if (!result.content) return
-    try {
-      await navigator.clipboard.writeText(result.content)
-      toast.success('Copied.')
-    } catch {
-      toast.error('Clipboard access is unavailable in this browser.')
-    }
-  }
+  async function publishResult(index: number) {
+    const result = results[index]
+    if (!result?.content && !result?.html) return
 
-  async function publishResult(result: GeneratedResult) {
-    if (!result.content) return
     const account = accounts.find((entry) => entry.provider === result.platform)
     if (!account) {
-      toast.error('No connected account for this platform.')
+      toast.error(`No connected account for ${result.platform}.`)
       return
     }
+
+    setPublishing(result.platform)
     try {
       const createResponse = await fetch('/api/posts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: result.content, mediaUrls: [], accountIds: [account.id] }),
+        body: JSON.stringify({
+          content: result.content ?? result.html ?? '',
+          mediaUrls: attachments.map((attachment) => attachment.url),
+          accountIds: [account.id],
+        }),
       })
       if (!createResponse.ok) throw new Error(await readError(createResponse))
       const created = await createResponse.json()
@@ -300,338 +307,703 @@ export default function StudioPage() {
       const publishResponse = await fetch(`/api/posts/${created.post.id}/publish`, { method: 'POST' })
       if (!publishResponse.ok) throw new Error(await readError(publishResponse))
       const outcome = await publishResponse.json()
+
       if (outcome.failed > 0) {
-        toast.error(outcome.deliveries?.[0]?.error || 'The post could not be published.')
+        const reason = outcome.deliveries?.[0]?.error || 'The post could not be published.'
+        setResults((current) => current.map((entry, position) =>
+          position === index ? { ...entry, published: 'FAILED', publishError: reason } : entry,
+        ))
+        toast.error(reason)
       } else {
+        setResults((current) => current.map((entry, position) =>
+          position === index ? { ...entry, published: 'PUBLISHED' } : entry,
+        ))
         toast.success(`Published to ${account.accountHandle || account.accountName || result.platform}.`)
       }
     } catch (publishError) {
-      toast.error(publishError instanceof Error ? publishError.message : 'The post could not be published.')
+      const message = publishError instanceof Error ? publishError.message : 'The post could not be published.'
+      setResults((current) => current.map((entry, position) =>
+        position === index ? { ...entry, published: 'FAILED', publishError: message } : entry,
+      ))
+      toast.error(message)
+    } finally {
+      setPublishing(null)
     }
+  }
+
+  async function publishAll() {
+    const pending = results
+      .map((result, index) => ({ result, index }))
+      .filter(({ result }) => !result.published && !result.error && result.content)
+
+    if (!pending.length) {
+      toast.error('There is nothing to publish.')
+      return
+    }
+    for (const { index } of pending) {
+      await publishResult(index)
+    }
+  }
+
+  async function saveDraft() {
+    try {
+      const response = await fetch('/api/drafts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          content: prompt,
+          mode,
+          tone: tone.trim() || null,
+          imageUrl: attachments[0]?.url ?? null,
+          platforms: Array.from(new Set([...selectedPlatforms, ...selectedAccounts])),
+        }),
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      const data = await response.json()
+      setDrafts((current) => [data.draft, ...current.filter((draft) => draft.id !== data.draft.id)])
+      toast.success('Draft saved.')
+    } catch (saveError) {
+      toast.error(saveError instanceof Error ? saveError.message : 'The draft could not be saved.')
+    }
+  }
+
+  function openDraft(draft: Draft) {
+    setPrompt(draft.content)
+    setMode((draft.mode as StudioMode) ?? 'post')
+    setTone(draft.tone ?? '')
+    if (draft.imageUrl) setAttachments([{ url: draft.imageUrl, name: 'image', kind: 'image' }])
+    setDraftOpen(false)
+    toast.success('Draft opened.')
+  }
+
+  async function removeDraft(draft: Draft) {
+    try {
+      const response = await fetch(`/api/drafts/${draft.id}`, { method: 'DELETE' })
+      if (!response.ok) throw new Error(await readError(response))
+      setDrafts((current) => current.filter((entry) => entry.id !== draft.id))
+    } catch (removeError) {
+      toast.error(removeError instanceof Error ? removeError.message : 'The draft could not be removed.')
+    }
+  }
+
+  function scrollTemplates(direction: number) {
+    sliderRef.current?.scrollBy({ left: direction * 320, behavior: 'smooth' })
   }
 
   return (
     <div className="w-full min-w-0">
-      <div className="p-4 md:p-6 space-y-6">
-        {/* Title row */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="px-4 pt-5 md:px-6 md:pt-6">
+        {/* Title row with Publish All */}
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-5">
           <div>
             <h1 className="text-[22px] font-bold tracking-tight">AI Studio</h1>
-            <p className="text-[13px] text-white/40 mt-0.5">Generate content across your connected accounts with local and cloud models.</p>
+            <p className="mt-0.5 text-[13px] text-white/40">
+              Write once, shape it per platform, and publish it in one go.
+            </p>
           </div>
           <div className="flex items-center gap-2">
-            <div className="flex bg-white/5 border border-white/10 rounded-lg p-0.5">
-              <button
-                onClick={() => setMode('text')}
-                className={clsx('px-3 py-1.5 text-[12px] font-medium rounded-md flex items-center gap-1.5', mode === 'text' ? 'bg-white/10 text-white' : 'text-white/40 hover:text-white')}
-              >
-                <Wand2 className="w-3.5 h-3.5" /> Text
-              </button>
-              <button
-                onClick={() => setMode('image')}
-                className={clsx('px-3 py-1.5 text-[12px] font-medium rounded-md flex items-center gap-1.5', mode === 'image' ? 'bg-white/10 text-white' : 'text-white/40 hover:text-white')}
-              >
-                <ImageIcon className="w-3.5 h-3.5" /> Image
-              </button>
-            </div>
             <button
-              onClick={() => updateSplit(50)}
-              title="Reset the layout to half and half"
-              className="px-3 py-1.5 text-[12px] font-medium rounded-lg border border-white/10 text-white/50 hover:text-white"
+              onClick={() => setDraftOpen(true)}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/12 px-3 py-2 text-[12.5px] font-medium text-white/65 transition-colors hover:border-white/25 hover:text-white"
             >
-              50 / 50
+              <FileText className="h-3.5 w-3.5" />
+              Drafts{drafts.length ? ` · ${drafts.length}` : ''}
+            </button>
+            <button
+              onClick={() => void publishAll()}
+              disabled={publishing !== null || !results.some((result) => result.content && !result.published)}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#00d4aa] px-4 py-2 text-[12.5px] font-semibold text-[#06231d] transition-colors hover:bg-[#5ee7c6] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {publishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+              Publish all
             </button>
           </div>
         </div>
 
         {error && (
-          <div className="rounded-xl border border-red-400/20 bg-red-400/5 p-4 text-[13px] text-red-200 flex items-center justify-between gap-4">
-            <span className="flex items-center gap-2"><AlertCircle className="w-4 h-4 shrink-0" />{error}</span>
+          <div className="mb-4 flex items-center justify-between gap-4 rounded-xl border border-red-400/20 bg-red-400/5 p-3 text-[13px] text-red-200">
+            <span className="flex items-center gap-2"><AlertCircle className="h-4 w-4 shrink-0" />{error}</span>
             <button onClick={() => void load()} className="shrink-0 rounded-lg border border-white/15 px-3 py-1.5 text-[12px] hover:bg-white/10">Try again</button>
           </div>
         )}
 
-        {/* Split workspace */}
-        <div ref={containerRef} className="flex items-stretch">
-          {/* Left pane */}
-          <div style={{ width: `${split}%` }} className="min-w-0 pr-2">
-            <div className="space-y-4">
-              {/* Model */}
-              <div className="bg-white/5 border border-white/10 rounded-xl p-4">
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-[11px] text-white/40 uppercase tracking-wide font-mono">Model</span>
-                  {providers.length > 0 && (
-                    <span className="text-[11px] text-white/35 font-mono">
-                      {providers.filter((provider) => provider.reachable).length}/{providers.length} reachable
-                    </span>
+        <div className="grid gap-5 pb-10 xl:grid-cols-2">
+          {/* Composer */}
+          <div className="space-y-4">
+            {/* Mode */}
+            <div className="flex flex-wrap gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] p-1">
+              {MODES.map((entry) => (
+                <button
+                  key={entry.id}
+                  onClick={() => setMode(entry.id)}
+                  title={entry.hint}
+                  className={clsx(
+                    'rounded-lg px-3 py-2 text-[12px] font-medium transition-colors',
+                    mode === entry.id ? 'bg-white/10 text-white' : 'text-white/45 hover:text-white/75',
                   )}
-                </div>
-                <select
-                  value={modelId}
-                  onChange={(event) => setModelId(event.target.value)}
-                  disabled={loading || availableModels.length === 0}
-                  className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-[13px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa] focus:border-transparent disabled:opacity-50"
                 >
-                  {availableModels.length === 0 && <option>{loading ? 'Looking for models…' : 'No model is configured'}</option>}
-                  {availableModels.map((model) => (
-                    <option key={model.id} value={model.id}>{model.label} · {model.provider}</option>
-                  ))}
-                </select>
-                {providers.some((provider) => !provider.reachable) && (
-                  <p className="mt-2 text-[11px] leading-5 text-white/35">
-                    {providers.filter((provider) => !provider.reachable).map((provider) => `${provider.label}: ${provider.detail}`).join(' · ')}
-                  </p>
-                )}
-              </div>
+                  {entry.label}
+                </button>
+              ))}
+            </div>
 
-              {/* Templates */}
-              <div className="bg-white/5 border border-white/10 rounded-xl p-4">
-                <span className="text-[11px] text-white/40 uppercase tracking-wide font-mono">Templates</span>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {PROMPT_TEMPLATES.map((template) => (
+            {/* Templates */}
+            <section className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {templateGroups.map((group) => (
                     <button
-                      key={template.id}
-                      onClick={() => setPrompt(template.prompt)}
-                      className="px-3 py-1.5 bg-white/5 border border-white/10 rounded-lg text-[12px] font-medium text-white/70 hover:border-white/20 hover:text-white transition-colors"
+                      key={group.category}
+                      onClick={() => setTemplateCategory(group.category)}
+                      className={clsx(
+                        'rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium transition-colors',
+                        templateCategory === group.category
+                          ? 'bg-[#00d4aa]/15 text-[#75e7c6]'
+                          : 'text-white/45 hover:text-white/75',
+                      )}
                     >
-                      {template.label}
+                      {group.category}
                     </button>
                   ))}
                 </div>
+                <div className="flex items-center gap-1">
+                  <button onClick={() => scrollTemplates(-1)} className="rounded-lg border border-white/10 p-1.5 text-white/50 hover:bg-white/10" title="Scroll left">
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <button onClick={() => scrollTemplates(1)} className="rounded-lg border border-white/10 p-1.5 text-white/50 hover:bg-white/10" title="Scroll right">
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
 
-              {/* Prompt */}
-              <div className="bg-white/5 border border-white/10 rounded-xl overflow-hidden">
-                <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
-                  <span className="text-[11px] text-white/40 uppercase tracking-wide font-mono">Prompt</span>
-                  <span className="text-[11px] text-white/40 font-mono">{prompt.length} chars</span>
-                </div>
+              <div ref={sliderRef} className="mt-3 flex gap-3 overflow-x-auto pb-2 scrollbar-hide">
+                {templateGroups
+                  .find((group) => group.category === templateCategory)
+                  ?.templates.map((template) => (
+                    <button
+                      key={template.id}
+                      onClick={() => applyTemplate(template)}
+                      className="group w-[190px] shrink-0 overflow-hidden rounded-xl border border-white/10 bg-white/[0.02] text-left transition-colors hover:border-white/25"
+                    >
+                      <span
+                        className="flex h-24 items-center justify-center text-2xl"
+                        style={{ background: `linear-gradient(140deg, ${template.preview.from}, ${template.preview.via} 55%, ${template.preview.to})` }}
+                      >
+                        {template.preview.mark}
+                      </span>
+                      <span className="block p-3">
+                        <span className="block text-[12.5px] font-medium">{template.label}</span>
+                        <span className="mt-0.5 block text-[11px] leading-4 text-white/40">{template.description}</span>
+                      </span>
+                    </button>
+                  ))}
+              </div>
+            </section>
+
+            {/* Composer */}
+            <section className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+              <div className="relative">
                 <textarea
                   value={prompt}
                   onChange={(event) => setPrompt(event.target.value)}
-                  placeholder="Describe what you want to write about, for example: announce our new AI content engine for social media managers, professional tone, include a call to action."
-                  className="w-full h-[140px] p-4 bg-transparent resize-none text-[14px] placeholder:text-white/30 focus:outline-none font-sans"
+                  placeholder="What should the post be about? Describe it the way you would tell a colleague."
+                  className="min-h-[132px] w-full resize-none bg-transparent pr-3 text-[14px] leading-relaxed outline-none placeholder:text-white/30"
                   spellCheck={false}
                 />
-                <div className="px-4 pb-4">
-                  <label className="text-[11px] text-white/40 uppercase tracking-wide font-mono block mb-1">Tone (optional)</label>
-                  <input
-                    type="text"
-                    value={tone}
-                    onChange={(event) => setTone(event.target.value)}
-                    placeholder="professional, playful, urgent…"
-                    className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-[13px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]"
-                  />
+
+                {/* The model picker sits in the corner of the input */}
+                <div className="absolute bottom-2 right-2 flex items-center gap-2">
+                  <div className="relative">
+                    <button
+                      onClick={() => setModelOpen((open) => !open)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-black/30 px-2.5 py-1.5 text-[11.5px] text-white/70 transition-colors hover:border-white/25"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 text-[#5ee7c6]" />
+                      <span className="max-w-[140px] truncate">{activeModel?.label ?? 'Choose a model'}</span>
+                      <ChevronDown className="h-3 w-3" />
+                    </button>
+
+                    {modelOpen && (
+                      <>
+                        <button className="fixed inset-0 z-10 cursor-default" onClick={() => setModelOpen(false)} aria-label="Close the model list" />
+                        <div className="absolute bottom-11 right-0 z-20 max-h-[320px] w-[280px] overflow-y-auto rounded-xl border border-white/15 bg-[#141419] p-1.5 shadow-2xl">
+                          {providers.map((provider) => {
+                            const providerModels = (mode === 'image' ? imageModels : textModels).filter(
+                              (model) => model.provider === provider.id,
+                            )
+                            if (!providerModels.length) return null
+                            return (
+                              <div key={provider.id} className="mb-1 last:mb-0">
+                                <p className="px-2 py-1.5 text-[10px] uppercase tracking-wide text-white/30">
+                                  {provider.label}
+                                  {provider.reachable ? '' : ` · ${provider.detail}`}
+                                </p>
+                                {providerModels.map((model) => (
+                                  <button
+                                    key={model.id}
+                                    onClick={() => {
+                                      if (mode === 'image') setImageModelId(model.id)
+                                      else setModelId(model.id)
+                                      setModelOpen(false)
+                                    }}
+                                    className={clsx(
+                                      'flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[12px] transition-colors',
+                                      (mode === 'image' ? imageModelId : modelId) === model.id
+                                        ? 'bg-[#00d4aa]/15 text-[#75e7c6]'
+                                        : 'text-white/70 hover:bg-white/5',
+                                    )}
+                                  >
+                                    <span className="min-w-0 flex-1 truncate">{model.label}</span>
+                                    {(mode === 'image' ? imageModelId : modelId) === model.id && <Check className="h-3.5 w-3.5" />}
+                                  </button>
+                                ))}
+                              </div>
+                            )
+                          })}
+                          {(mode === 'image' ? imageModels : textModels).length === 0 && (
+                            <p className="px-2 py-3 text-[12px] text-white/45">
+                              {mode === 'image'
+                                ? 'No image model is connected. Add one in Settings.'
+                                : 'No model is connected. Add one in Settings.'}
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              {/* Targets */}
-              <div className="bg-white/5 border border-white/10 rounded-xl p-4">
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-[11px] text-white/40 uppercase tracking-wide font-mono">Write for</span>
-                  <a href="/connections" className="text-[11px] text-[#5ee7c6] hover:underline">Manage connections</a>
+              {/* Attachments */}
+              {attachments.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {attachments.map((attachment) => (
+                    <span key={attachment.url} className="inline-flex items-center gap-2 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-[11.5px]">
+                      {attachment.kind === 'image' ? <ImageIcon className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
+                      <span className="max-w-[150px] truncate">{attachment.name}</span>
+                      <button
+                        onClick={() => setAttachments((current) => current.filter((entry) => entry.url !== attachment.url))}
+                        className="text-white/40 hover:text-white"
+                        title="Remove"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Toolbar */}
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/8 pt-3">
+                <div className="relative">
+                  <button
+                    onClick={() => setAttachOpen((open) => !open)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 px-2.5 py-1.5 text-[11.5px] text-white/65 transition-colors hover:border-white/25 hover:text-white"
+                  >
+                    <Paperclip className="h-3.5 w-3.5" />
+                    Add media
+                  </button>
+
+                  {attachOpen && (
+                    <>
+                      <button className="fixed inset-0 z-10 cursor-default" onClick={() => setAttachOpen(false)} aria-label="Close the media menu" />
+                      <div className="absolute bottom-11 left-0 z-20 w-[320px] rounded-xl border border-white/15 bg-[#141419] p-3 shadow-2xl">
+                        <div className="flex gap-1.5">
+                          <button
+                            onClick={() => setAttachTab('library')}
+                            className={clsx('flex-1 rounded-lg px-2 py-1.5 text-[11.5px] font-medium', attachTab === 'library' ? 'bg-white/10 text-white' : 'text-white/50 hover:text-white/80')}
+                          >
+                            <FolderOpen className="mr-1 inline h-3.5 w-3.5" />Library
+                          </button>
+                          <button
+                            onClick={() => setAttachTab('url')}
+                            className={clsx('flex-1 rounded-lg px-2 py-1.5 text-[11.5px] font-medium', attachTab === 'url' ? 'bg-white/10 text-white' : 'text-white/50 hover:text-white/80')}
+                          >
+                            <Link2 className="mr-1 inline h-3.5 w-3.5" />Address
+                          </button>
+                        </div>
+
+                        {attachTab === 'library' ? (
+                          <div className="mt-3 space-y-2">
+                            <input
+                              ref={fileInputRef}
+                              type="file"
+                              accept="image/*,video/*,application/pdf"
+                              className="hidden"
+                              onChange={(event) => {
+                                const file = event.target.files?.[0]
+                                if (file) void uploadFile(file)
+                                event.target.value = ''
+                              }}
+                            />
+                            <button
+                              onClick={() => fileInputRef.current?.click()}
+                              className="flex w-full items-center gap-2 rounded-lg border border-white/12 px-3 py-2.5 text-left text-[12px] text-white/70 transition-colors hover:border-white/25"
+                            >
+                              <Upload className="h-4 w-4" />
+                              Upload from this computer
+                            </button>
+
+                            {files.length === 0 ? (
+                              <p className="px-1 text-[11.5px] text-white/40">
+                                No images in the library yet. Upload one to start.
+                              </p>
+                            ) : (
+                              <div className="max-h-[220px] space-y-1.5 overflow-y-auto">
+                                {files.map((file) => (
+                                  <button
+                                    key={file.id}
+                                    onClick={() => addAttachment({ url: file.url, name: file.name, kind: 'image' })}
+                                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-[12px] text-white/70 transition-colors hover:bg-white/5"
+                                  >
+                                    <ImageIcon className="h-3.5 w-3.5 shrink-0 text-white/40" />
+                                    <span className="min-w-0 flex-1 truncate">{file.name}</span>
+                                    <Plus className="h-3.5 w-3.5 shrink-0 text-white/30" />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="mt-3 space-y-2">
+                            <input
+                              type="url"
+                              placeholder="https://…"
+                              className="w-full rounded-lg border border-white/12 bg-black/30 px-3 py-2 text-[12px] outline-none focus:border-[#00d4aa]/50"
+                              onKeyDown={(event) => {
+                                if (event.key !== 'Enter') return
+                                const value = (event.target as HTMLInputElement).value.trim()
+                                if (!value) return
+                                addAttachment({ url: value, name: value.split('/').pop() || 'media', kind: 'image' })
+                                ;(event.target as HTMLInputElement).value = ''
+                              }}
+                            />
+                            <p className="px-1 text-[11px] leading-4 text-white/35">
+                              Paste the address of an image, a video or a document and press enter.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </div>
 
-                {accounts.length > 0 && (
-                  <div className="mb-4">
-                    <p className="text-[11px] text-white/30 mb-2">Your accounts · these can be published</p>
-                    <div className="flex flex-wrap gap-2">
-                      {accounts.map((account) => {
-                        const meta = PLATFORM_BY_ID.get(account.provider)
-                        const checked = selectedAccounts.includes(account.id)
-                        return (
-                          <label
-                            key={account.id}
-                            className={clsx(
-                              'flex items-center gap-2 px-3 py-2 border rounded-lg cursor-pointer text-[12px] transition-colors',
-                              checked ? 'bg-white/5 border-white/20' : 'bg-transparent border-white/10 hover:border-white/20',
-                            )}
-                          >
-                            <input type="checkbox" checked={checked} onChange={() => toggleAccount(account.id)} className="w-4 h-4 accent-[#00d4aa]" />
-                            <span
-                              className="w-6 h-6 rounded flex items-center justify-center text-[10px] font-bold"
-                              style={{ background: meta?.accent ?? '#374151' }}
-                            >
-                              {meta?.mark ?? '•'}
-                            </span>
-                            <span>{meta?.name ?? account.provider}</span>
-                            <span className="text-[10px] text-white/35">{account.accountHandle || account.accountName || ''}</span>
-                          </label>
-                        )
-                      })}
-                    </div>
-                  </div>
+                {mode === 'post' && (
+                  <>
+                    <label className="inline-flex items-center gap-2 rounded-lg border border-white/12 px-2.5 py-1.5 text-[11.5px] text-white/65">
+                      <input
+                        type="checkbox"
+                        checked={wrapText}
+                        onChange={(event) => setWrapText(event.target.checked)}
+                        className="h-3.5 w-3.5 accent-[#00d4aa]"
+                      />
+                      Text on the image
+                    </label>
+
+                    {wrapText && (
+                      <select
+                        value={wrapPosition}
+                        onChange={(event) => setWrapPosition(event.target.value as 'top' | 'center' | 'bottom')}
+                        className="rounded-lg border border-white/12 bg-black/30 px-2.5 py-1.5 text-[11.5px] text-white/70 outline-none"
+                      >
+                        <option value="top">Text at the top</option>
+                        <option value="center">Text in the middle</option>
+                        <option value="bottom">Text at the bottom</option>
+                      </select>
+                    )}
+                  </>
                 )}
 
-                <div>
-                  <p className="text-[11px] text-white/30 mb-2">Any platform · drafts you can copy or publish later</p>
-                  <input
-                    type="search"
-                    value={platformSearch}
-                    onChange={(event) => setPlatformSearch(event.target.value)}
-                    placeholder="Search platforms"
-                    className="w-full mb-2 px-3 py-1.5 bg-white/5 border border-white/10 rounded-lg text-[12px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]"
-                  />
-                  <div className="flex flex-wrap gap-2 max-h-[168px] overflow-y-auto pr-1">
-                    {visiblePlatforms.map((platform) => {
-                      const checked = selectedPlatforms.includes(platform.id)
-                      const connected = connectedPlatforms.has(platform.id)
+                <input
+                  type="text"
+                  value={tone}
+                  onChange={(event) => setTone(event.target.value)}
+                  placeholder="Tone: professional, playful…"
+                  className="min-w-[150px] flex-1 rounded-lg border border-white/12 bg-black/30 px-3 py-1.5 text-[11.5px] text-white/75 outline-none placeholder:text-white/30 focus:border-[#00d4aa]/50"
+                />
+
+                <button
+                  onClick={() => void saveDraft()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 px-2.5 py-1.5 text-[11.5px] text-white/65 transition-colors hover:border-white/25 hover:text-white"
+                >
+                  <Save className="h-3.5 w-3.5" />Save draft
+                </button>
+              </div>
+            </section>
+
+            {/* Targets */}
+            <section className="rounded-xl border border-white/10 bg-white/[0.03] p-4">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-[11px] uppercase tracking-wide text-white/40">Write for</span>
+                <a href="/connections" className="text-[11.5px] text-[#5ee7c6] hover:underline">Manage connections</a>
+              </div>
+
+              {accounts.length > 0 && (
+                <div className="mt-3">
+                  <p className="text-[11px] text-white/30">Your accounts · these can be published</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {accounts.map((account) => {
+                      const meta = PLATFORM_CATALOG.find((platform) => platform.id === account.provider)
+                      const checked = selectedAccounts.includes(account.id)
                       return (
-                        <button
-                          key={platform.id}
-                          type="button"
-                          onClick={() => togglePlatform(platform.id)}
+                        <label
+                          key={account.id}
                           className={clsx(
-                            'flex items-center gap-1.5 px-2.5 py-1.5 border rounded-lg text-[11px] transition-colors',
-                            checked ? 'bg-white/5 border-white/25 text-white' : 'bg-transparent border-white/10 text-white/55 hover:border-white/20',
+                            'flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11.5px] transition-colors',
+                            checked ? 'border-white/25 bg-white/5' : 'border-white/10 hover:border-white/20',
                           )}
                         >
-                          <span
-                            className="w-4 h-4 rounded flex items-center justify-center text-[8px] font-bold"
-                            style={{ background: platform.accent }}
-                          >
-                            {platform.mark}
+                          <input type="checkbox" checked={checked} onChange={() => toggleAccount(account.id)} className="h-3.5 w-3.5 accent-[#00d4aa]" />
+                          <span className="flex h-5 w-5 items-center justify-center rounded text-[9px] font-bold" style={{ background: meta?.accent ?? '#374151' }}>
+                            {meta?.mark ?? '•'}
                           </span>
-                          {platform.name}
-                          {connected && <Check className="w-3 h-3 text-[#5ee7c6]" />}
-                        </button>
+                          <span>{meta?.name ?? account.provider}</span>
+                          <span className="text-[10px] text-white/35">{account.accountHandle || account.accountName || ''}</span>
+                        </label>
                       )
                     })}
                   </div>
                 </div>
+              )}
+
+              <div className="mt-3">
+                <p className="text-[11px] text-white/30">Any platform · a draft you can copy</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {PLATFORM_CATALOG.slice(0, 22).map((platform) => {
+                    const checked = selectedPlatforms.includes(platform.id)
+                    const connected = connectedPlatforms.has(platform.id)
+                    return (
+                      <button
+                        key={platform.id}
+                        onClick={() => togglePlatform(platform.id)}
+                        className={clsx(
+                          'flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] transition-colors',
+                          checked ? 'border-white/25 bg-white/5 text-white' : 'border-white/10 text-white/55 hover:border-white/20',
+                        )}
+                      >
+                        <span className="flex h-4 w-4 items-center justify-center rounded text-[8px] font-bold" style={{ background: platform.accent }}>
+                          {platform.mark}
+                        </span>
+                        {platform.name}
+                        {connected && <Check className="h-3 w-3 text-[#5ee7c6]" />}
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
 
-              <div className="flex gap-3">
-                <button
-                  onClick={() => void generate()}
-                  disabled={generating || !prompt.trim() || !modelId || targetPlatforms.length === 0}
-                  className="flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-[#00d4aa] text-[#06231d] text-[13px] font-semibold hover:bg-[#5ee7c6] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              <button
+                onClick={() => void generate()}
+                disabled={generating || !prompt.trim()}
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-[#00d4aa] px-4 py-3 text-[13px] font-semibold text-[#06231d] transition-colors hover:bg-[#5ee7c6] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+                {generating ? 'Writing…' : 'Generate'}
+              </button>
+            </section>
+          </div>
+
+          {/* Results */}
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[11px] uppercase tracking-wide text-white/40">Generated content</span>
+              {results.length > 0 && <span className="font-mono text-[11px] text-white/35">{results.length} posts</span>}
+            </div>
+
+            {generating && (
+              <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-[13px] text-white/50">
+                <Loader2 className="h-4 w-4 animate-spin" /> The model is writing…
+              </div>
+            )}
+
+            {!generating && results.length === 0 && (
+              <div className="rounded-xl border border-dashed border-white/12 py-16 text-center">
+                <Sparkles className="mx-auto h-9 w-9 text-white/10" />
+                <p className="mt-3 text-sm text-white/40">Nothing written yet.</p>
+                <p className="mt-1 text-[12px] text-white/30">Pick a template, describe the post and generate.</p>
+              </div>
+            )}
+
+            {results.map((result, index) => {
+              const meta = PLATFORM_CATALOG.find((platform) => platform.id === result.platform)
+              const account = accounts.find((entry) => entry.provider === result.platform)
+              const image = attachments.find((attachment) => attachment.kind === 'image')
+              const wrap = mode === 'post' && wrapText && image
+              const previewSrc =
+                result.image?.url
+                ?? (result.image?.data ? `data:${result.image.mimeType};base64,${result.image.data}` : undefined)
+                ?? image?.url
+
+              return (
+                <motion.article
+                  key={`${result.platform}-${index}`}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.03]"
                 >
-                  {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                  {generating ? 'Writing…' : `Generate for ${targetPlatforms.length} platform${targetPlatforms.length === 1 ? '' : 's'}`}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Draggable divider */}
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize the studio panels"
-            aria-valuenow={split}
-            aria-valuemin={20}
-            aria-valuemax={80}
-            tabIndex={0}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={onPointerUp}
-            onDoubleClick={() => updateSplit(50)}
-            onKeyDown={onKeyDown}
-            className="group relative mx-2 flex w-4 shrink-0 cursor-col-resize items-center justify-center rounded-full focus:outline-none focus-visible:ring-1 focus-visible:ring-[#00d4aa]"
-          >
-            <div className="absolute inset-y-0 w-px bg-white/10 group-hover:bg-[#00d4aa]/40" />
-            <div className="relative flex h-10 w-4 items-center justify-center rounded-full border border-white/10 bg-[#141419] text-white/30 group-hover:text-[#5ee7c6]">
-              <GripVertical className="w-3 h-3" />
-            </div>
-          </div>
-
-          {/* Right pane */}
-          <div style={{ width: `${100 - split}%` }} className="min-w-0 pl-2">
-            <div className="bg-white/5 border border-white/10 rounded-xl h-full">
-              <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
-                <span className="text-[11px] text-white/40 uppercase tracking-wide font-mono">Generated content</span>
-                {results.length > 0 && <span className="text-[11px] text-white/40 font-mono">{results.length} results</span>}
-              </div>
-              <div className="p-4 space-y-3">
-                {generating && (
-                  <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-[13px] text-white/50">
-                    <Loader2 className="w-4 h-4 animate-spin" /> The model is writing…
+                  <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold" style={{ background: meta?.accent ?? '#374151' }}>
+                        {meta?.mark ?? '•'}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-medium">{meta?.name ?? result.platform}</p>
+                        <p className="truncate text-[11px] text-white/40">
+                          {account?.accountHandle || account?.accountName || meta?.limits}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {result.published === 'PUBLISHED' && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[9px] font-medium uppercase tracking-wide text-emerald-300">
+                          <Check className="h-3 w-3" />Published
+                        </span>
+                      )}
+                      {result.content && (
+                        <button
+                          onClick={() => {
+                            void navigator.clipboard.writeText(result.content ?? '')
+                            toast.success('Copied.')
+                          }}
+                          title="Copy"
+                          className="rounded-lg border border-white/10 p-1.5 text-white/50 transition-colors hover:bg-white/5 hover:text-white"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      <button
+                        onClick={() => void generate()}
+                        title="Write it again"
+                        className="rounded-lg border border-white/10 p-1.5 text-white/50 transition-colors hover:bg-white/5 hover:text-white"
+                      >
+                        <RotateCw className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                )}
 
-                {!generating && results.length === 0 && (
-                  <div className="py-12 text-center">
-                    <Sparkles className="w-10 h-10 mx-auto text-white/10 mb-3" />
-                    <p className="text-white/40">Nothing generated yet.</p>
-                    <p className="text-[12px] text-white/30 mt-1">Pick a model, describe the idea and generate.</p>
-                  </div>
-                )}
+                  <div className="space-y-3 p-4">
+                    {result.error && (
+                      <p className="flex items-start gap-2 text-[12px] text-red-300">
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{result.error}
+                      </p>
+                    )}
 
-                {results.map((result) => {
-                  const meta = PLATFORM_BY_ID.get(result.platform)
-                  return (
-                    <motion.div
-                      key={result.platform}
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      className="bg-white/5 border border-white/10 rounded-xl overflow-hidden"
-                    >
-                      <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="w-7 h-7 rounded flex items-center justify-center text-[10px] font-bold shrink-0"
-                            style={{ background: meta?.accent ?? '#374151' }}
+                    {result.publishError && (
+                      <p className="flex items-start gap-2 rounded-lg border border-red-400/20 bg-red-400/[0.06] p-2.5 text-[12px] text-red-200">
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{result.publishError}
+                      </p>
+                    )}
+
+                    {/* The image with the text on it */}
+                    {mode === 'post' && previewSrc && (
+                      <div className="relative overflow-hidden rounded-lg border border-white/10">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={previewSrc} alt="" className="max-h-[320px] w-full object-cover" />
+                        {wrap && result.content && (
+                          <div
+                            className={clsx(
+                              'absolute inset-0 flex flex-col p-5',
+                              wrapPosition === 'top' && 'justify-start',
+                              wrapPosition === 'center' && 'justify-center',
+                              wrapPosition === 'bottom' && 'justify-end',
+                            )}
                           >
-                            {meta?.mark ?? '•'}
-                          </span>
-                          <div className="min-w-0">
-                            <span className="font-medium text-[13px] block truncate">{meta?.name ?? result.platform}</span>
-                            <span className="text-[11px] text-white/40">{meta?.limits}</span>
-                          </div>
-                        </div>
-                        {!result.error && (
-                          <div className="flex items-center gap-1">
-                            {result.content && (
-                              <button onClick={() => void copyResult(result)} title="Copy" className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 transition-colors">
-                                <Copy className="w-4 h-4 text-white/60" />
-                              </button>
-                            )}
-                            <button onClick={() => void generate()} title="Regenerate" className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 transition-colors">
-                              <RotateCw className="w-4 h-4 text-white/60" />
-                            </button>
+                            <p className="whitespace-pre-wrap rounded-lg bg-black/55 px-3 py-2 text-[13px] leading-relaxed text-white backdrop-blur-sm">
+                              {result.content}
+                            </p>
                           </div>
                         )}
                       </div>
-                      <div className="p-4">
-                        {result.error ? (
-                          <p className="flex items-start gap-2 text-[12px] text-red-300">
-                            <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />{result.error}
-                          </p>
-                        ) : result.image ? (
-                          <div>
-                            {result.image.url && (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img src={result.image.url} alt="Generated" className="w-full rounded-lg border border-white/10" />
-                            )}
-                            {result.image.data && (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img src={`data:${result.image.mimeType};base64,${result.image.data}`} alt="Generated" className="w-full rounded-lg border border-white/10" />
-                            )}
-                          </div>
-                        ) : (
-                          <p className="text-[13px] leading-relaxed whitespace-pre-wrap text-white/90">{result.content}</p>
-                        )}
-                      </div>
-                      {!result.error && result.content && connectedPlatforms.has(result.platform) && (
-                        <div className="px-4 pb-4">
+                    )}
+
+                    {result.html ? (
+                      <div>
+                        <div className="mb-2 flex gap-1.5">
                           <button
-                            onClick={() => void publishResult(result)}
-                            className="inline-flex items-center gap-2 rounded-lg bg-[#00d4aa]/10 border border-[#00d4aa]/25 px-3 py-1.5 text-[12px] font-medium text-[#75e7c6] hover:bg-[#00d4aa]/20 transition-colors"
+                            onClick={() => setHtmlPreview(true)}
+                            className={clsx('rounded-lg px-2.5 py-1 text-[11.5px] font-medium', htmlPreview ? 'bg-white/10 text-white' : 'text-white/50')}
                           >
-                            <Send className="w-3.5 h-3.5" /> Publish now
+                            Preview
+                          </button>
+                          <button
+                            onClick={() => setHtmlPreview(false)}
+                            className={clsx('rounded-lg px-2.5 py-1 text-[11.5px] font-medium', !htmlPreview ? 'bg-white/10 text-white' : 'text-white/50')}
+                          >
+                            Code
                           </button>
                         </div>
+                        {htmlPreview ? (
+                          <iframe
+                            title="Post preview"
+                            srcDoc={result.html}
+                            sandbox=""
+                            className="h-[320px] w-full rounded-lg border border-white/10 bg-white"
+                          />
+                        ) : (
+                          <pre className="max-h-[320px] overflow-auto rounded-lg border border-white/10 bg-black/30 p-3 font-mono text-[11px] leading-5 text-white/70">
+                            {result.html}
+                          </pre>
+                        )}
+                      </div>
+                    ) : result.image ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={result.image.url ?? `data:${result.image.mimeType};base64,${result.image.data}`}
+                        alt=""
+                        className="w-full rounded-lg border border-white/10"
+                      />
+                    ) : (
+                      <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-white/85">{result.content}</p>
+                    )}
+                  </div>
+
+                  {!result.error && (
+                    <div className="flex items-center justify-end gap-2 border-t border-white/10 px-4 py-3">
+                      {result.published === 'PUBLISHED' ? (
+                        <span className="text-[11.5px] text-emerald-300/80">This post is live.</span>
+                      ) : (
+                        <button
+                          onClick={() => void publishResult(index)}
+                          disabled={publishing === result.platform || !account}
+                          title={account ? 'Publish to this account' : 'No connected account for this platform'}
+                          className="inline-flex items-center gap-2 rounded-lg bg-[#00d4aa]/12 px-3 py-1.5 text-[12px] font-medium text-[#75e7c6] transition-colors hover:bg-[#00d4aa]/22 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {publishing === result.platform ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                          Publish to {account?.accountHandle || meta?.name || result.platform}
+                        </button>
                       )}
-                    </motion.div>
-                  )
-                })}
-              </div>
-            </div>
+                    </div>
+                  )}
+                </motion.article>
+              )
+            })}
           </div>
         </div>
       </div>
+
+      {/* Drafts */}
+      <Dialog open={draftOpen} onClose={() => setDraftOpen(false)} title="Drafts" description="Posts that are not finished yet.">
+        <div className="space-y-2 p-5">
+          {drafts.length === 0 && <p className="text-[13px] text-white/45">No drafts yet.</p>}
+          {drafts.map((draft) => (
+            <div key={draft.id} className="flex items-center gap-3 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5">
+              <button onClick={() => openDraft(draft)} className="min-w-0 flex-1 text-left">
+                <p className="truncate text-[13px] font-medium">{draft.content || 'Empty draft'}</p>
+                <p className="mt-0.5 text-[11px] text-white/35">
+                  {draft.mode} · {new Date(draft.updatedAt).toLocaleString('en-US')}
+                </p>
+              </button>
+              <button
+                onClick={() => void removeDraft(draft)}
+                title="Delete the draft"
+                className="rounded-lg p-1.5 text-white/35 transition-colors hover:bg-red-400/10 hover:text-red-300"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      </Dialog>
     </div>
   )
 }
