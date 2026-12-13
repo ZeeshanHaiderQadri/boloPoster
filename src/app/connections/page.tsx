@@ -595,7 +595,17 @@ export default function ConnectionsPage() {
                           placeholder={field.placeholder}
                           className="mt-2 w-full rounded-lg border border-white/10 bg-black/20 p-3 text-[13px] focus:outline-none focus:ring-1 focus:ring-[#00d4aa]"
                         />
-                        {field.hint && <p className="mt-1 text-[11px] text-white/30">{field.hint}</p>}
+                        {field.hint && (
+                          <p className="mt-1 text-[11px] leading-5 text-white/30">
+                            {field.hint}
+                            {field.key === 'chatId' && (
+                              <>
+                                {' '}In a personal chat this number is your own Telegram id. You find it in the address
+                                of your own profile in Telegram Web: web.telegram.org/a/#123456789
+                              </>
+                            )}
+                          </p>
+                        )}
                       </div>
                     )
                     if (!isTheChannelField) return input
@@ -635,10 +645,12 @@ export default function ConnectionsPage() {
                             )}
                           >
                             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/5 text-[10px] font-bold text-white/70">
-                              {chat.type === 'channel' ? 'CH' : chat.type === 'group' ? 'GR' : 'DM'}
+                              {chat.type === 'channel' ? 'CH' : chat.type === 'group' ? 'GR' : 'ME'}
                             </span>
                             <span className="min-w-0 flex-1 truncate font-medium">{chat.name}</span>
-                            <span className="shrink-0 font-mono text-[10px] text-white/35">{chat.id}</span>
+                            <span className="shrink-0 font-mono text-[10px] text-white/35">
+                              {chat.type === 'private' ? `${chat.id} · your id` : chat.id}
+                            </span>
                           </button>
                         ))}
                       </div>
