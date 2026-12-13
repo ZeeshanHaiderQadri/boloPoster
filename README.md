@@ -49,6 +49,40 @@ bolo-poster/
 └── README.md
 ```
 
+## Social Connections
+
+Bolo Poster authorizes against social accounts through real provider OAuth and
+stores the resulting tokens in the local SQLite database (`SocialAccount`
+table). Nine platforms have a working adapter:
+
+| Platform | Client id variable | Notes |
+|----------|--------------------|-------|
+| X / Twitter | `X_API_KEY` | OAuth 2.0, HTTP Basic token endpoint |
+| Instagram | `INSTAGRAM_CLIENT_ID` | Professional account linked to a Facebook Page |
+| Facebook | `FACEBOOK_CLIENT_ID` | Posts target a Page, not a profile |
+| Threads | `THREADS_CLIENT_ID` | `threads_basic`, `threads_content_publish` |
+| TikTok | `TIKTOK_CLIENT_KEY` | Token endpoint expects `client_key` |
+| YouTube | `YOUTUBE_CLIENT_ID` | Offline access requested for refresh tokens |
+| LinkedIn | `LINKEDIN_CLIENT_ID` | OpenID Connect scopes (`openid profile email`) |
+| Pinterest | `PINTEREST_CLIENT_ID` | `pins:read`, `pins:write` |
+| Reddit | `REDDIT_CLIENT_ID` | "script" app type, HTTP Basic token endpoint |
+
+Every platform reads its client secret from a matching `*_CLIENT_SECRET`
+variable. Redirect URIs are optional — they default to
+`{APP_URL}/api/oauth/<platform>/callback`.
+
+Setup per platform:
+
+1. Create an app with the provider and enable the scopes listed in
+   `.env.example`.
+2. Add the credentials to `.env.local` and restart the dev server.
+3. Open **Connections**, pick the platform and authorize.
+
+The catalog of platforms the dashboard renders lives in
+`src/lib/platform-catalog.ts`; provider endpoints and token rules live in
+`lib/oauth/providers.ts`. Platforms without an adapter are listed for
+planning purposes and cannot be connected yet.
+
 ## Development
 
 ### Prerequisites

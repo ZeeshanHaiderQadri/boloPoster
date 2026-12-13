@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import type { NextApiRequest, NextApiResponse } from 'next'
 import { z } from 'zod'
 import {
@@ -8,7 +7,12 @@ import {
   oauthCookieOptions,
   parseOAuthState,
 } from '../../../../lib/oauth/client'
-import { exchangeCodeForTokens, getAccountInfo } from '../../../../lib/oauth/exchange'
+import {
+  exchangeCodeForTokens,
+  exchangeLongLivedToken,
+  resolveAccounts,
+} from '../../../../lib/oauth/exchange'
+import { getProvider } from '../../../../lib/oauth/providers'
 import { prisma } from '../../../../lib/prisma'
 import { platformSchema } from '../../../../lib/validation'
 import { getWorkspaceUser } from '../../../../lib/workspace'
@@ -57,6 +61,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const parsedPlatform = platformSchema.safeParse(req.query.platform)
   if (!parsedPlatform.success) return res.status(400).json({ error: 'Invalid platform' })
   const platform = parsedPlatform.data
+  const provider = getProvider(platform)
+  if (!provider) return connectionsError(res, platform, 'unknown_platform')
+
   const query = callbackQuerySchema.safeParse(req.query)
   const rawState = readCookie(req, OAUTH_STATE_COOKIE)
   const state = rawState ? parseOAuthState(rawState) : null
@@ -97,57 +104,81 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       codeVerifier: state.codeVerifier,
     })
 
-    let accountInfo: { id: string; name?: string; handle?: string } | null = null
-    try {
-      accountInfo = await getAccountInfo(platform, tokens.access_token)
-    } catch {
-      // A deterministic fallback is safe only because token exchange already succeeded.
-    }
+    // Facebook, Instagram and Threads hand out one hour tokens unless they
+    // are exchanged for the long-lived variant.
+    const longLived = provider.longLived
+      ? await exchangeLongLivedToken(platform, tokens.access_token, { origin })
+      : tokens
 
-    const stableCredential = tokens.refresh_token ?? tokens.access_token
-    const providerAccountId = accountInfo?.id ?? `local-${createHash('sha256')
-      .update(`${platform}\0${stableCredential}`)
-      .digest('hex')}`
+    const accessToken = longLived.access_token
+    const expiresAt = longLived.expires_at ?? tokens.expires_at
+    const scope = longLived.scope || tokens.scope
+
+    // Threads uses the long-lived token itself as the refresh credential.
+    const refreshToken = provider.refresh
+      ? accessToken
+      : longLived.refresh_token ?? tokens.refresh_token
+
+    const accounts = await resolveAccounts(platform, accessToken, { expiresAt })
     const user = await getWorkspaceUser(req, res)
-    const existing = await prisma.account.findUnique({
-      where: { provider_providerAccountId: { provider: platform, providerAccountId } },
-      select: { userId: true },
-    })
-    if (existing && existing.userId !== user.id) {
-      throw new Error('Account belongs to another workspace')
+
+    for (const account of accounts) {
+      const existing = await prisma.socialAccount.findUnique({
+        where: {
+          provider_providerAccountId: {
+            provider: platform,
+            providerAccountId: account.providerAccountId,
+          },
+        },
+        select: { userId: true },
+      })
+      if (existing && existing.userId !== user.id) {
+        throw new Error('Account belongs to another workspace')
+      }
+
+      await prisma.socialAccount.upsert({
+        where: {
+          provider_providerAccountId: {
+            provider: platform,
+            providerAccountId: account.providerAccountId,
+          },
+        },
+        update: {
+          accessToken: account.accessToken,
+          refreshToken: refreshToken ?? null,
+          expiresAt: expiresAt ? new Date(expiresAt * 1000) : null,
+          tokenContext: account.tokenContext,
+          pageId: account.pageId ?? null,
+          scope,
+          accountName: account.name ?? null,
+          accountHandle: account.handle ?? null,
+        },
+        create: {
+          userId: user.id,
+          provider: platform,
+          providerAccountId: account.providerAccountId,
+          accessToken: account.accessToken,
+          refreshToken: refreshToken ?? null,
+          expiresAt: expiresAt ? new Date(expiresAt * 1000) : null,
+          tokenContext: account.tokenContext,
+          pageId: account.pageId ?? null,
+          scope,
+          accountName: account.name ?? null,
+          accountHandle: account.handle ?? null,
+        },
+      })
     }
 
-    await prisma.account.upsert({
-      where: { provider_providerAccountId: { provider: platform, providerAccountId } },
-      update: {
-        access_token: tokens.access_token,
-        refresh_token: tokens.refresh_token,
-        expires_at: tokens.expires_at ?? null,
-        token_type: tokens.token_type,
-        scope: tokens.scope,
-        account_id: providerAccountId,
-        account_name: accountInfo?.name ?? null,
-        account_handle: accountInfo?.handle ?? null,
-      },
-      create: {
-        userId: user.id,
-        provider: platform,
-        providerAccountId,
-        access_token: tokens.access_token,
-        refresh_token: tokens.refresh_token,
-        expires_at: tokens.expires_at,
-        token_type: tokens.token_type,
-        scope: tokens.scope,
-        account_id: providerAccountId,
-        account_name: accountInfo?.name,
-        account_handle: accountInfo?.handle,
-      },
-    })
-
-    return redirect(res, `/connections?connected=1&platform=${encodeURIComponent(platform)}`)
+    return redirect(res, `/connections?connected=1&platform=${encodeURIComponent(platform)}&count=${accounts.length}`)
   } catch (error) {
     console.error('OAuth callback failed')
     const message = error instanceof Error ? error.message : ''
-    return connectionsError(res, platform, message === 'Platform is not configured' ? 'not_configured' : 'connection_failed')
+    if (message === 'Platform is not configured') {
+      return connectionsError(res, platform, 'not_configured')
+    }
+    if (message === 'Unknown platform') {
+      return connectionsError(res, platform, 'unknown_platform')
+    }
+    return connectionsError(res, platform, 'connection_failed')
   }
 }

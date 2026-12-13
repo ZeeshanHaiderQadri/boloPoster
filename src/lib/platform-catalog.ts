@@ -1,3 +1,5 @@
+import { getProvider, providerEnvVars, PROVIDER_IDS } from '../../lib/oauth/providers'
+
 export interface PlatformDefinition {
   id: string
   name: string
@@ -22,7 +24,7 @@ const platform = (
   scopes: string[] = [],
 ): PlatformDefinition => ({ id, name, mark, accent, tier, description, limits, envVars, scopes })
 
-export const PLATFORM_CATALOG: PlatformDefinition[] = [
+const BASE_CATALOG: PlatformDefinition[] = [
   platform('x', 'X / Twitter', 'X', '#1d9bf0', 1, 'Posts, threads, images, videos, polls, and Spaces.', '280 characters · 4 images · 2m 20s video', ['X_API_KEY', 'X_API_SECRET', 'X_REDIRECT_URI'], ['tweet.read', 'tweet.write', 'users.read', 'offline.access']),
   platform('instagram', 'Instagram', 'IG', '#dd2a7b', 1, 'Feed posts, reels, stories, carousels, and guides.', '2,200 characters · 10 media · 90s reel', ['INSTAGRAM_CLIENT_ID', 'INSTAGRAM_CLIENT_SECRET', 'INSTAGRAM_REDIRECT_URI'], ['instagram_basic', 'instagram_content_publish', 'pages_show_list']),
   platform('linkedin', 'LinkedIn', 'in', '#0a66c2', 1, 'Posts, articles, images, videos, documents, and newsletters.', '3,000 characters · 9 images · 10min video', ['LINKEDIN_CLIENT_ID', 'LINKEDIN_CLIENT_SECRET', 'LINKEDIN_REDIRECT_URI'], ['r_liteprofile', 'r_emailaddress', 'w_member_social']),
@@ -108,5 +110,16 @@ export const TIER_LABELS: Record<number, string> = {
   6: 'Publishing & commerce',
 }
 
-export const OAUTH_PLATFORM_IDS = new Set(['x', 'instagram', 'linkedin', 'threads', 'tiktok', 'youtube', 'facebook', 'pinterest', 'reddit'])
+/**
+ * The catalog is the single list of platforms the dashboard renders. For
+ * platforms with a live OAuth adapter the credentials and scopes come from
+ * the provider registry so the UI can never drift from the server.
+ */
+export const PLATFORM_CATALOG: PlatformDefinition[] = BASE_CATALOG.map((definition) => {
+  const provider = getProvider(definition.id)
+  if (!provider) return definition
+  return { ...definition, envVars: providerEnvVars(provider), scopes: provider.scopes }
+})
+
+export const OAUTH_PLATFORM_IDS: ReadonlySet<string> = new Set(PROVIDER_IDS)
 

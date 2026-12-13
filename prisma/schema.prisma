@@ -22,6 +22,7 @@ model User {
   files     File[]
   schedules Schedule[]
   sessions  Session[]
+  socialAccounts SocialAccount[]
 }
 
 model Account {
@@ -39,6 +40,37 @@ model Account {
   account_id        String?
   account_name      String?
   account_handle    String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([provider, providerAccountId])
+  @@index([provider])
+  @@index([userId])
+}
+
+/// A social account connected through the publisher OAuth flow.
+///
+/// Kept separate from `Account` (the NextAuth identity table) so sign-in
+/// credentials and publishing credentials never share a row or a unique
+/// constraint.
+model SocialAccount {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider          String
+  providerAccountId String
+  accountName       String?
+  accountHandle     String?
+  /// Token used for API calls on behalf of this account.
+  accessToken       String
+  /// OAuth refresh token, when the provider issues one.
+  refreshToken      String?
+  expiresAt         DateTime?
+  /// Which credential `accessToken` is: user, page or instagram_business.
+  tokenContext      String   @default("user")
+  /// Facebook Page that backs a page or Instagram account.
+  pageId            String?
+  scope             String?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 

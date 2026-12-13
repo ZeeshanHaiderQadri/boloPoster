@@ -3,6 +3,14 @@ import type { NextApiRequest } from 'next'
 import type { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { platformSchema, sanitizeReturnTo } from '../validation'
+import {
+  getProvider,
+  OAUTH_PLATFORM_IDS,
+  PROVIDERS,
+  type OAuthPlatformId,
+  type ProviderDefinition,
+  type TokenAuthMethod,
+} from './providers'
 
 export interface OAuthClientConfig {
   clientId: string
@@ -14,8 +22,11 @@ export interface OAuthClientConfig {
   scopes: string[]
   provider: string
   supportsPkce: boolean
-  useBasicAuth: boolean
+  tokenAuthMethod: TokenAuthMethod
+  clientParam: 'client_id' | 'client_key'
   scopeSeparator: string
+  extraAuthorizeParams: Record<string, string>
+  userAgent?: string
 }
 
 export interface OAuthTokens {
@@ -26,23 +37,12 @@ export interface OAuthTokens {
   scope: string
 }
 
-interface PlatformDefinition {
-  clientIdEnv: string[]
-  clientSecretEnv: string
-  redirectUriEnv: string
-  authorizationUrl: string
-  tokenUrl: string
-  apiUrl: string
-  scopes: string[]
-  supportsPkce?: boolean
-  useBasicAuth?: boolean
-  scopeSeparator?: string
-}
-
 export interface PlatformConfigurationStatus {
   platform: string
   supported: boolean
   configured: boolean
+  /** Set when the platform has a provider-specific credential type (not OAuth). */
+  connectionType: 'oauth' | 'catalog'
 }
 
 export const OAUTH_STATE_COOKIE = 'bolo_oauth_state'
@@ -57,108 +57,9 @@ export interface OAuthStatePayload {
 }
 
 /** Public provider metadata only. Credentials are read per request, never exported. */
-export const PLATFORM_CONFIGS: Record<string, PlatformDefinition> = {
-  x: {
-    clientIdEnv: ['X_API_KEY', 'X_CLIENT_ID'],
-    clientSecretEnv: 'X_API_SECRET',
-    redirectUriEnv: 'X_REDIRECT_URI',
-    authorizationUrl: 'https://api.x.com/2/oauth2/authorize',
-    tokenUrl: 'https://api.x.com/2/oauth2/token',
-    apiUrl: 'https://api.x.com/2',
-    scopes: ['tweet.read', 'tweet.write', 'users.read', 'offline.access'],
-    supportsPkce: true,
-  },
-  instagram: {
-    clientIdEnv: ['INSTAGRAM_CLIENT_ID'],
-    clientSecretEnv: 'INSTAGRAM_CLIENT_SECRET',
-    redirectUriEnv: 'INSTAGRAM_REDIRECT_URI',
-    authorizationUrl: 'https://api.facebook.com/v18.0/oauth/authorize',
-    tokenUrl: 'https://api.facebook.com/v18.0/oauth/access_token',
-    apiUrl: 'https://graph.facebook.com/v18.0',
-    scopes: ['instagram_basic', 'instagram_content_publish', 'pages_show_list'],
-    supportsPkce: true,
-  },
-  linkedin: {
-    clientIdEnv: ['LINKEDIN_CLIENT_ID'],
-    clientSecretEnv: 'LINKEDIN_CLIENT_SECRET',
-    redirectUriEnv: 'LINKEDIN_REDIRECT_URI',
-    authorizationUrl: 'https://www.linkedin.com/oauth/v2/authorization',
-    tokenUrl: 'https://www.linkedin.com/oauth/v2/accessToken',
-    apiUrl: 'https://api.linkedin.com/v2',
-    scopes: ['r_liteprofile', 'r_emailaddress', 'w_member_social'],
-    supportsPkce: true,
-  },
-  threads: {
-    clientIdEnv: ['THREADS_CLIENT_ID'],
-    clientSecretEnv: 'THREADS_CLIENT_SECRET',
-    redirectUriEnv: 'THREADS_REDIRECT_URI',
-    authorizationUrl: 'https://api.instagram.com/oauth/authorize',
-    tokenUrl: 'https://api.instagram.com/oauth/access_token',
-    apiUrl: 'https://graph.threads.googleapis.com/v1.0',
-    scopes: ['threads_basic', 'threads_content_publish'],
-    supportsPkce: true,
-  },
-  tiktok: {
-    clientIdEnv: ['TIKTOK_CLIENT_KEY', 'TIKTOK_CLIENT_ID'],
-    clientSecretEnv: 'TIKTOK_CLIENT_SECRET',
-    redirectUriEnv: 'TIKTOK_REDIRECT_URI',
-    authorizationUrl: 'https://www.tiktok.com/v2/oauth/authorize',
-    tokenUrl: 'https://open.tiktok.com/v2/oauth/token/',
-    apiUrl: 'https://open.tiktok.com',
-    scopes: ['user.info.basic', 'video.publish', 'video.upload'],
-    supportsPkce: true,
-    scopeSeparator: ',',
-  },
-  youtube: {
-    clientIdEnv: ['YOUTUBE_CLIENT_ID'],
-    clientSecretEnv: 'YOUTUBE_CLIENT_SECRET',
-    redirectUriEnv: 'YOUTUBE_REDIRECT_URI',
-    authorizationUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
-    tokenUrl: 'https://oauth2.googleapis.com/token',
-    apiUrl: 'https://www.googleapis.com/youtube/v3',
-    scopes: ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube'],
-    supportsPkce: true,
-  },
-  facebook: {
-    clientIdEnv: ['FACEBOOK_CLIENT_ID'],
-    clientSecretEnv: 'FACEBOOK_CLIENT_SECRET',
-    redirectUriEnv: 'FACEBOOK_REDIRECT_URI',
-    authorizationUrl: 'https://www.facebook.com/v18.0/oauth/authorize',
-    tokenUrl: 'https://graph.facebook.com/v18.0/oauth/access_token',
-    apiUrl: 'https://graph.facebook.com/v18.0',
-    scopes: ['pages_manage_posts', 'pages_read_engagement'],
-    supportsPkce: true,
-  },
-  pinterest: {
-    clientIdEnv: ['PINTEREST_CLIENT_ID'],
-    clientSecretEnv: 'PINTEREST_CLIENT_SECRET',
-    redirectUriEnv: 'PINTEREST_REDIRECT_URI',
-    authorizationUrl: 'https://www.pinterest.com/oauth/authorize',
-    tokenUrl: 'https://api.pinterest.com/v5/oauth/token',
-    apiUrl: 'https://api.pinterest.com/v5',
-    scopes: ['pins:read', 'pins:write'],
-    useBasicAuth: true,
-  },
-  reddit: {
-    clientIdEnv: ['REDDIT_CLIENT_ID'],
-    clientSecretEnv: 'REDDIT_CLIENT_SECRET',
-    redirectUriEnv: 'REDDIT_REDIRECT_URI',
-    authorizationUrl: 'https://www.reddit.com/api/v1/authorize',
-    tokenUrl: 'https://www.reddit.com/api/v1/access_token',
-    apiUrl: 'https://oauth.reddit.com',
-    scopes: ['identity', 'read', 'submit', 'vote'],
-    useBasicAuth: true,
-  },
-}
-
-export const PLATFORM_CATALOG = [
-  ...Object.keys(PLATFORM_CONFIGS),
-  'medium', 'substack', 'github', 'twitch', 'snapchat', 'weibo', 'bilibili', 'xiaohongshu',
-  'mastodon', 'bluesky', 'nostr', 'lens', 'discord', 'telegram', 'whatsapp', 'dribbble',
-  'behance', 'spotify', 'kick', 'signal', 'matrix', 'writeas', 'mirror', 'notion', 'flickr',
-  'fiftypx', 'unshash', 'shopify', 'etsy', 'vkontakte', 'odnoklassniki', 'xing', 'meetup',
-  'eventbrite', 'hashnode', 'devto', 'ghost', 'stackoverflow',
-]
+export const PLATFORM_CONFIGS: Record<string, ProviderDefinition> = Object.fromEntries(
+  PROVIDERS.map((provider) => [provider.id, provider]),
+)
 
 function readFirstEnv(names: string[]): string {
   for (const name of names) {
@@ -188,10 +89,21 @@ function getHeader(request: NextApiRequest | NextRequest, name: string): string 
   return (Array.isArray(value) ? value[0] : value) ?? null
 }
 
+/**
+ * Resolves the canonical origin used for OAuth redirect URIs.
+ *
+ * APP_URL is authoritative when set. Forwarded headers are only trusted in
+ * development, where a local proxy is the common setup; in production an
+ * unset APP_URL is an error rather than a silently spoofable value.
+ */
 export function getAppOrigin(request?: NextApiRequest | NextRequest): string {
   const configured = process.env.APP_URL?.trim()
   if (configured) return parseHttpUrl(configured).origin
   if (!request) return 'http://localhost:3000'
+
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('APP_URL must be configured in production')
+  }
 
   const forwardedHost = getHeader(request, 'x-forwarded-host')?.split(',')[0].trim()
   const host = forwardedHost || getHeader(request, 'host')
@@ -207,24 +119,33 @@ export function getAppOrigin(request?: NextApiRequest | NextRequest): string {
 
 export function getPlatformConfigurationStatus(platform: string): PlatformConfigurationStatus {
   const parsed = platformSchema.safeParse(platform.toLocaleLowerCase())
-  if (!parsed.success) return { platform: String(platform).slice(0, 40), supported: false, configured: false }
+  if (!parsed.success) {
+    return { platform: String(platform).slice(0, 40), supported: false, configured: false, connectionType: 'catalog' }
+  }
 
   const normalized = parsed.data
-  const definition = PLATFORM_CONFIGS[normalized]
-  if (!definition) return { platform: normalized, supported: false, configured: false }
+  const definition = getProvider(normalized)
+  if (!definition) {
+    return { platform: normalized, supported: false, configured: false, connectionType: 'catalog' }
+  }
   const configured = Boolean(
-    readFirstEnv(definition.clientIdEnv) && process.env[definition.clientSecretEnv]?.trim()
+    readFirstEnv(definition.clientIdEnv) && process.env[definition.clientSecretEnv]?.trim(),
   )
-  return { platform: normalized, supported: true, configured }
+  return { platform: normalized, supported: true, configured, connectionType: 'oauth' }
 }
 
-export function listPlatformConfigurationStatuses(): Record<string, PlatformConfigurationStatus> {
-  return Object.fromEntries(PLATFORM_CATALOG.map((platform) => [platform, getPlatformConfigurationStatus(platform)]))
+/**
+ * Reports configuration status for every platform the user can act on.
+ * The catalog is supplied by the caller so the API and the dashboard always
+ * agree on the set of platforms.
+ */
+export function listPlatformConfigurationStatuses(catalog: string[] = [...OAUTH_PLATFORM_IDS]): Record<string, PlatformConfigurationStatus> {
+  return Object.fromEntries(catalog.map((platform) => [platform, getPlatformConfigurationStatus(platform)]))
 }
 
 export function getOAuthClientConfig(platform: string, origin = getAppOrigin()): OAuthClientConfig {
-  const normalized = platformSchema.parse(platform.toLocaleLowerCase())
-  const definition = PLATFORM_CONFIGS[normalized]
+  const normalized = platformSchema.parse(platform.toLocaleLowerCase()) as OAuthPlatformId
+  const definition = getProvider(normalized)
   if (!definition) throw new Error('Unknown platform')
 
   const clientId = readFirstEnv(definition.clientIdEnv)
@@ -245,9 +166,12 @@ export function getOAuthClientConfig(platform: string, origin = getAppOrigin()):
     apiUrl: definition.apiUrl,
     scopes: definition.scopes,
     provider: normalized,
-    supportsPkce: definition.supportsPkce ?? false,
-    useBasicAuth: definition.useBasicAuth ?? false,
-    scopeSeparator: definition.scopeSeparator ?? ' ',
+    supportsPkce: definition.supportsPkce,
+    tokenAuthMethod: definition.tokenAuthMethod,
+    clientParam: definition.clientParam,
+    scopeSeparator: definition.scopeSeparator,
+    extraAuthorizeParams: definition.extraAuthorizeParams,
+    userAgent: definition.userAgent,
   }
 }
 
@@ -259,7 +183,7 @@ export function createPkcePair(): { codeVerifier: string; codeChallenge: string 
 
 export function generateAuthorizationUrl(
   platform: string,
-  options: { origin?: string; state?: string; codeChallenge?: string } = {}
+  options: { origin?: string; state?: string; codeChallenge?: string } = {},
 ): string {
   const config = getOAuthClientConfig(platform, options.origin)
   const params = new URLSearchParams({
@@ -270,11 +194,14 @@ export function generateAuthorizationUrl(
     state: options.state ?? randomUUID(),
   })
 
+  for (const [key, value] of Object.entries(config.extraAuthorizeParams)) {
+    params.set(key, value)
+  }
+
   if (config.supportsPkce && options.codeChallenge) {
     params.set('code_challenge', options.codeChallenge)
     params.set('code_challenge_method', 'S256')
   }
-  if (platform === 'reddit') params.set('duration', 'permanent')
 
   const url = new URL(config.authorizationUrl)
   url.search = params.toString()
@@ -291,8 +218,14 @@ const oauthStateSchema = z
   })
   .strict()
 
+/**
+ * Signing key for the OAuth state cookie. The connection flow fails closed
+ * when no secret is configured — a shared fallback constant would let anyone
+ * forge a state value and defeat the authorization binding.
+ */
 function stateSignature(payload: string): string {
-  const secret = process.env.NEXTAUTH_SECRET?.trim() || 'bolo-local-oauth-state'
+  const secret = process.env.NEXTAUTH_SECRET?.trim()
+  if (!secret) throw new Error('NEXTAUTH_SECRET must be configured for OAuth connections')
   return createHmac('sha256', secret).update(payload).digest('base64url')
 }
 
@@ -305,9 +238,17 @@ export function serializeOAuthState(payload: OAuthStatePayload): string {
 export function parseOAuthState(value: string): OAuthStatePayload | null {
   const [encoded, signature, extra] = value.split('.')
   if (!encoded || !signature || extra) return null
-  const expected = Buffer.from(stateSignature(encoded))
-  const received = Buffer.from(signature)
-  if (expected.length !== received.length || !timingSafeEqual(expected, received)) return null
+
+  let expected: string
+  try {
+    expected = stateSignature(encoded)
+  } catch {
+    return null
+  }
+
+  const expectedBuffer = Buffer.from(expected)
+  const receivedBuffer = Buffer.from(signature)
+  if (expectedBuffer.length !== receivedBuffer.length || !timingSafeEqual(expectedBuffer, receivedBuffer)) return null
 
   try {
     const parsed = oauthStateSchema.parse(JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')))

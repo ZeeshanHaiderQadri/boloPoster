@@ -87,7 +87,9 @@ export default function ConnectionsPage() {
     const params = new URLSearchParams(window.location.search)
     if (params.get('connected') === '1') {
       const platform = params.get('platform')
-      toast.success(`${platform ? platform.charAt(0).toUpperCase() + platform.slice(1) : 'Account'} connected successfully.`)
+      const count = Number(params.get('count') || '0')
+      const label = platform ? platform.charAt(0).toUpperCase() + platform.slice(1) : 'Account'
+      toast.success(count > 1 ? `${count} ${label} accounts connected.` : `${label} connected successfully.`)
       window.history.replaceState({}, '', '/connections')
       void load()
     }
@@ -98,6 +100,8 @@ export default function ConnectionsPage() {
         invalid_state: 'The authorization session expired. Please try connecting again.',
         connection_failed: 'The provider could not complete authorization. Check the credentials and callback URL.',
         access_denied: 'Authorization was cancelled. No account was connected.',
+        unknown_platform: 'This platform does not have a connection adapter.',
+        invalid_callback: 'The provider returned an incomplete authorization response.',
       }
       toast.error(messages[oauthError] || 'The connection could not be completed.')
       window.history.replaceState({}, '', '/connections')

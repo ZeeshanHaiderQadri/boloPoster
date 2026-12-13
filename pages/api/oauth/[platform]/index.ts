@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { NextApiRequest, NextApiResponse } from 'next'
 import {
   createPkcePair,
@@ -26,14 +27,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (!parsedPlatform.success) return res.status(400).json({ error: 'Invalid platform' })
   const platform = parsedPlatform.data
   const status = getPlatformConfigurationStatus(platform)
-  if (!status.supported || !status.configured) {
+  if (!status.supported) {
+    return redirect(res, `/connections?error=unknown_platform&platform=${encodeURIComponent(platform)}`)
+  }
+  if (!status.configured) {
     return redirect(res, `/connections?error=not_configured&platform=${encodeURIComponent(platform)}`)
   }
 
   try {
     const origin = getAppOrigin(req)
     const config = getOAuthClientConfig(platform, origin)
-    const state = crypto.randomUUID()
+    const state = randomUUID()
     const pkce = config.supportsPkce ? createPkcePair() : null
     const authorizationUrl = generateAuthorizationUrl(platform, {
       origin,
