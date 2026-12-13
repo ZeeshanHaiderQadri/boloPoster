@@ -303,10 +303,6 @@ export default function ConnectionsPage() {
       if (data.chats?.length) {
         setDiscoveredChats(data.chats)
         setSetupError('')
-        if (!draft.values.chatId) {
-          const first = data.chats[0]
-          updateDraftValue('chatId', first.id)
-        }
       } else if (!discoveredChats.length && !quiet) {
         setSetupError('No chats yet. Open the bot in Telegram and send it any message, or post in a channel where it is an administrator, then try again.')
       }
@@ -625,7 +621,9 @@ export default function ConnectionsPage() {
                     </button>
                     {discoveredChats.length > 0 && (
                       <div className="mt-3 space-y-2">
-                        <p className="text-[11px] text-white/35">Pick the one the bot should post in:</p>
+                        <p className="text-[11px] text-white/35">
+                          Pick the one the bot should post in. Nothing picked means every chat of the bot is connected.
+                        </p>
                         {discoveredChats.map((chat) => (
                           <button
                             key={chat.id}
@@ -649,7 +647,8 @@ export default function ConnectionsPage() {
                 )}
 
                 <p className="text-[11px] leading-5 text-white/35">
-                  This is <strong className="font-medium text-white/55">your own credential</strong>. It is checked
+                  Pick one chat to connect it, or leave it empty to connect every chat of this bot. This is{' '}
+                  <strong className="font-medium text-white/55">your own credential</strong>. It is checked
                   with {setupConnector.name} and then stored in the database of this workspace. It never leaves this
                   device, and Bolo Poster never posts with an account of its own.
                 </p>

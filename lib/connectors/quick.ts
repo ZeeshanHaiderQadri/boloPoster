@@ -178,20 +178,17 @@ const telegram: QuickConnector = {
           'publish_failed',
         )
       }
-      const isTheBot = String(chat.result?.id ?? '') === botId
-      if (isTheBot) {
+      if (String(chat.result?.id ?? '') === botId) {
         pastedTheBot = true
       } else {
+        // A chat that was named by hand wins. Only that one is connected, so
+        // nobody gets the channels of the bot they did not ask for.
         const id = chat.result?.username ? `@${chat.result.username}` : String(chat.result.id)
-        if (!chats.some((entry) => entry.id === id)) {
-          chats.unshift({
-            id,
-            numericId: String(chat.result.id),
-            name: chat.result?.title || chat.result?.first_name || id,
-            username: chat.result?.username ? `@${chat.result.username}` : undefined,
-            type: chat.result?.type ?? 'unknown',
-          })
-        }
+        return [{
+          providerAccountId: id,
+          name: chat.result?.title || chat.result?.first_name || id,
+          handle: chat.result?.username ? `@${chat.result.username}` : undefined,
+        }]
       }
     }
 
