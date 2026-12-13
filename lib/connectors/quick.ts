@@ -204,6 +204,10 @@ const telegram: QuickConnector = {
       if (String(chat.result?.id ?? '') === botId) {
         pastedTheBot = true
       } else {
+        const access = await checkChatAccess(token, chatId)
+        if (!access.canPost) {
+          throw new PublishError(access.reason, 'not_connected')
+        }
         // A chat that was named by hand wins. Only that one is connected, so
         // nobody gets the channels of the bot they did not ask for.
         const id = chat.result?.username ? `@${chat.result.username}` : String(chat.result.id)
@@ -240,11 +244,29 @@ const telegram: QuickConnector = {
   async publish(values, content) {
     const token = requireValue(values, 'token', 'The bot token').replace(/\s+/g, '')
     const chatId = normaliseTelegramChat(requireValue(values, 'chatId', 'The channel'))
-    const data = await readJson(`https://api.telegram.org/bot${token}/sendMessage`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text: content, disable_web_page_preview: false }),
-    })
+    let data: any
+    try {
+      data = await readJson(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text: content, disable_web_page_preview: false }),
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      if (message.includes('not a member of the channel')) {
+        throw new PublishError(
+          'The bot is not in that channel. Add BoloBabu_bot to it as an administrator, then publish again.',
+          'not_connected',
+        )
+      }
+      if (message.includes('bot is not a member')) {
+        throw new PublishError(
+          'The bot is not in that chat. Add it to the group or channel as an administrator, then publish again.',
+          'not_connected',
+        )
+      }
+      throw error
+    }
     if (!data.ok) throw new PublishError('Telegram rejected the message', 'publish_failed')
     return { externalId: String(data.result?.message_id ?? ''), externalUrl: `https://t.me/c/${chatId.replace('-100', '')}/${data.result?.message_id ?? ''}` }
   },
@@ -596,6 +618,97 @@ const dribbble: QuickConnector = {
     return { externalId: String(shot.id), externalUrl: shot.html_url }
   },
   secretField: 'accessToken',
+}
+
+export interface AccessCheck {
+  ok: boolean
+  canPost: boolean
+  /** What is wrong, in words a person can act on. */
+  reason: string
+  chatName?: string
+}
+
+/**
+ * Whether the bot may post in a chat.
+ *
+ * A bot that can read a public channel is still not a member of it, and
+ * posting fails with "bot is not a member of the channel chat". Finding
+ * that out before a post is far better than after one.
+ */
+export async function checkChatAccess(token: string, chatId: string): Promise<AccessCheck> {
+  const clean = token.trim().replace(/\s+/g, '')
+  const id = normaliseTelegramChat(chatId)
+
+  let me: any
+  try {
+    me = await readJson(`https://api.telegram.org/bot${clean}/getMe`)
+  } catch {
+    return { ok: false, canPost: false, reason: 'Telegram rejected the bot token.' }
+  }
+  if (!me.ok) return { ok: false, canPost: false, reason: 'Telegram rejected the bot token.' }
+
+  const botName = me.result?.username ? `@${me.result.username}` : 'the bot'
+
+  let chat: any
+  try {
+    chat = await readJson(`https://api.telegram.org/bot${clean}/getChat?chat_id=${encodeURIComponent(id)}`)
+  } catch {
+    chat = null
+  }
+  if (!chat?.ok) {
+    return { ok: false, canPost: false, reason: `Telegram does not know the chat ${id}.` }
+  }
+
+  const chatName = chat.result?.title ?? chat.result?.first_name ?? id
+  const botId = String(me.result?.id ?? '')
+
+  if (String(chat.result?.id ?? '') === botId) {
+    return {
+      ok: false,
+      canPost: false,
+      reason: `${botName} is the bot itself, and a bot cannot post to itself. Pick a channel or a chat.`,
+      chatName,
+    }
+  }
+
+  let member: any = null
+  try {
+    member = await readJson(
+      `https://api.telegram.org/bot${clean}/getChatMember?chat_id=${encodeURIComponent(id)}&user_id=${encodeURIComponent(botId)}`,
+    )
+  } catch {
+    member = null
+  }
+
+  if (!member?.ok) {
+    return {
+      ok: false,
+      canPost: false,
+      reason: `${botName} is not a member of "${chatName}". Add it to the channel as an administrator with the right to post messages.`,
+      chatName,
+    }
+  }
+
+  const status = member.result?.status
+  if (status !== 'administrator' && status !== 'creator') {
+    return {
+      ok: false,
+      canPost: false,
+      reason: `${botName} is only a member of "${chatName}". Give it the administrator right to post messages.`,
+      chatName,
+    }
+  }
+
+  if (member.result?.can_post_messages === false) {
+    return {
+      ok: false,
+      canPost: false,
+      reason: `${botName} may not post in "${chatName}". Turn on the right to post messages.`,
+      chatName,
+    }
+  }
+
+  return { ok: true, canPost: true, reason: `${botName} can post in "${chatName}".`, chatName }
 }
 
 export interface DiscoveredChat {

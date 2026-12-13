@@ -112,6 +112,8 @@ export default function ConnectionsPage() {
 
   const [drafts, setDrafts] = useState<Record<string, ConnectorDraft>>({})
   const [setupError, setSetupError] = useState('')
+  const [checks, setChecks] = useState<Record<string, { ok: boolean; reason: string }>>({})
+  const [checking, setChecking] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [discoveredChats, setDiscoveredChats] = useState<{ id: string; name: string; username?: string; type: string }[]>([])
   const [discovering, setDiscovering] = useState(false)
@@ -359,6 +361,29 @@ export default function ConnectionsPage() {
     }
   }
 
+  /** Asks the platform whether this account may post right now. */
+  async function checkAccount(account: ConnectedAccount) {
+    setChecking(account.id)
+    try {
+      const response = await fetch('/api/connections/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accountId: account.id }),
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      const result = await response.json()
+      setChecks((current) => ({ ...current, [account.id]: { ok: result.ok, reason: result.reason } }))
+      if (result.ok) toast.success(result.reason)
+      else toast.error(result.reason)
+    } catch (checkError) {
+      const message = checkError instanceof Error ? checkError.message : 'The account could not be checked.'
+      setChecks((current) => ({ ...current, [account.id]: { ok: false, reason: message } }))
+      toast.error(message)
+    } finally {
+      setChecking(null)
+    }
+  }
+
   async function disconnect() {
     if (!disconnectTarget || disconnecting) return
     setDisconnecting(true)
@@ -532,8 +557,24 @@ export default function ConnectionsPage() {
                     {platformAccounts.map((account) => (
                       <div key={account.id} className="flex flex-col gap-2 rounded-lg bg-black/15 px-3 py-2.5 sm:flex-row sm:items-center">
                         <Check className="h-3.5 w-3.5 shrink-0 text-[#5ee7c6]" />
-                        <div className="min-w-0 flex-1"><p className="truncate text-[12px] font-medium text-white/80">{account.accountName || account.accountHandle || platform.name}</p><p className="mt-0.5 truncate text-[10px] text-white/35">{account.accountHandle ? `@${account.accountHandle.replace(/^@/, '')} · ` : ''}Token {formatExpiry(account.expiresAt)}</p></div>
-                        <button type="button" onClick={() => setDisconnectTarget(account)} className="inline-flex items-center gap-1.5 self-start rounded-md px-2 py-1.5 text-[11px] text-white/40 hover:bg-red-400/10 hover:text-red-300 sm:self-auto"><Unlink2 className="w-3 h-3" />Disconnect</button>
+                        <div className="min-w-0 flex-1"><p className="truncate text-[12px] font-medium text-white/80">{account.accountName || account.accountHandle || platform.name}</p><p className="mt-0.5 truncate text-[10px] text-white/35">{account.accountHandle ? `@${account.accountHandle.replace(/^@/, '')} · ` : ''}Token {formatExpiry(account.expiresAt)}</p>
+                          {checks[account.id] && (
+                            <p className={clsx('mt-1 text-[11px]', checks[account.id].ok ? 'text-emerald-300/80' : 'text-red-300/90')}>{checks[account.id].reason}</p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 self-start sm:self-auto">
+                          <button
+                            type="button"
+                            onClick={() => void checkAccount(account)}
+                            disabled={checking === account.id}
+                            title="Check whether this account can post right now"
+                            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] text-white/40 hover:bg-white/10 hover:text-white disabled:opacity-50"
+                          >
+                            {checking === account.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <ShieldCheck className="w-3 h-3" />}
+                            Check
+                          </button>
+                          <button type="button" onClick={() => setDisconnectTarget(account)} className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] text-white/40 hover:bg-red-400/10 hover:text-red-300"><Unlink2 className="w-3 h-3" />Disconnect</button>
+                        </div>
                       </div>
                     ))}
                   </div>

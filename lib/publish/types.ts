@@ -6,6 +6,8 @@ export type PublishErrorCode =
   | 'not_supported'
   /** The credential points at the bot itself, which can never be a target. */
   | 'bot_itself'
+  /** The bot may not post in that chat yet. */
+  | 'not_connected'
   /** The credential is valid but has not reached a chat yet. */
   | 'no_chats'
 
