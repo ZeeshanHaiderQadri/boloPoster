@@ -1,3 +1,4 @@
+import { listAiEndpoints } from './endpoints'
 import { readLocalSettings } from '../local-settings'
 import type { WorkspaceUser } from '../workspace'
 import type { ProviderContext } from './providers'
@@ -16,10 +17,26 @@ export async function getProviderContext(user: WorkspaceUser): Promise<ProviderC
     ollamaBaseUrl = process.env.OLLAMA_BASE_URL?.trim() ?? 'http://127.0.0.1:11434'
   }
 
+  let endpoints: Awaited<ReturnType<typeof listAiEndpoints>> = []
+  try {
+    endpoints = await listAiEndpoints(user.id)
+  } catch {
+    endpoints = []
+  }
+
   return {
     ollamaBaseUrl: ollamaBaseUrl || 'http://127.0.0.1:11434',
     openaiApiKey: process.env.OPENAI_API_KEY?.trim() ?? '',
     anthropicApiKey: process.env.ANTHROPIC_API_KEY?.trim() ?? '',
     googleApiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ?? '',
+    endpoints: endpoints
+      .filter((endpoint) => endpoint.enabled)
+      .map((endpoint) => ({
+        id: endpoint.id,
+        name: endpoint.name,
+        baseUrl: endpoint.baseUrl,
+        apiKey: endpoint.apiKey,
+        models: endpoint.models,
+      })),
   }
 }

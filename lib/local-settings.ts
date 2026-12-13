@@ -19,9 +19,9 @@ export const AI_MODEL_IDS = [
   'openai-gpt-image-1',
 ] as const
 
-export type AiModelId = (typeof AI_MODEL_IDS)[number]
+export type AiModelId = (typeof AI_MODEL_IDS)[number] | (string & {})
 
-const aiModelSchema = z.enum(AI_MODEL_IDS)
+const aiModelSchema = z.string().max(200)
 
 export const ollamaBaseUrlSchema = z
   .string()
@@ -71,24 +71,27 @@ export const localSettingsSchema = z.object({
   displayName: displayNameSchema,
   email: emailSchema,
   timezone: timezoneSchema,
-  theme: z.enum(['dark', 'green', 'blue']),
+  theme: z.enum(['light', 'dark', 'green', 'yellow', 'blue']),
   density: z.enum(['comfortable', 'compact', 'spacious']),
   animation: z.enum(['full', 'reduced', 'none']),
   notifications: notificationSettingsSchema,
   workspace: workspaceSettingsSchema,
   ai: aiSettingsSchema,
+  /// Address that receives the events of this workspace.
+  webhookUrl: z.string().trim().max(500).nullable().optional().default(null),
 }).strict()
 
 export const patchLocalSettingsSchema = z.object({
   displayName: displayNameSchema.optional(),
   email: emailSchema.optional(),
   timezone: timezoneSchema.optional(),
-  theme: z.enum(['dark', 'green', 'blue']).optional(),
+  theme: z.enum(['light', 'dark', 'green', 'yellow', 'blue']).optional(),
   density: z.enum(['comfortable', 'compact', 'spacious']).optional(),
   animation: z.enum(['full', 'reduced', 'none']).optional(),
   notifications: notificationSettingsSchema.partial().optional(),
   workspace: workspaceSettingsSchema.partial().optional(),
   ai: aiSettingsSchema.partial().optional(),
+  webhookUrl: z.string().trim().max(500).nullable().optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, 'No changes supplied')
 
 export type LocalSettings = z.infer<typeof localSettingsSchema>
@@ -113,6 +116,7 @@ export function defaultLocalSettings(user: WorkspaceUser): LocalSettings {
     animation: 'full',
     notifications: { email: true, browser: true, digest: true },
     workspace: { teamCollaboration: true, approvalWorkflow: false, aiContentReview: true },
+    webhookUrl: null,
     ai: {
       defaultModel: 'ollama-llama3',
       ollamaBaseUrl: (configuredBaseUrl && normalizeOllamaBaseUrl(configuredBaseUrl)) || DEFAULT_OLLAMA_BASE_URL,
@@ -183,6 +187,7 @@ export async function updateLocalSettings(
       notifications: { ...existing.notifications, ...patch.notifications },
       workspace: { ...existing.workspace, ...patch.workspace },
       ai: { ...existing.ai, ...patch.ai },
+      ...(patch.webhookUrl !== undefined ? { webhookUrl: patch.webhookUrl } : {}),
     })
     await writeSettingsFile(filePath, next)
     return next

@@ -104,6 +104,7 @@ export default function ConnectionsPage() {
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [quickValues, setQuickValues] = useState<Record<string, string>>({})
+  const [setupError, setSetupError] = useState('')
   const [saving, setSaving] = useState(false)
 
   const load = useCallback(async () => {
@@ -229,6 +230,7 @@ export default function ConnectionsPage() {
     setClientId('')
     setClientSecret('')
     setQuickValues({})
+    setSetupError('')
   }
 
   async function enableProvider() {
@@ -249,7 +251,9 @@ export default function ConnectionsPage() {
       setSetupPlatform(null)
       await load()
     } catch (saveError) {
-      toast.error(saveError instanceof Error ? saveError.message : 'The provider could not be enabled.')
+      const message = saveError instanceof Error ? saveError.message : 'The provider could not be enabled.'
+      setSetupError(message)
+      toast.error(message)
     } finally {
       setSaving(false)
     }
@@ -272,7 +276,9 @@ export default function ConnectionsPage() {
       setSetupPlatform(null)
       await load()
     } catch (connectError) {
-      toast.error(connectError instanceof Error ? connectError.message : 'The connection could not be completed.')
+      const message = connectError instanceof Error ? connectError.message : 'The connection could not be completed.'
+      setSetupError(message)
+      toast.error(message)
     } finally {
       setSaving(false)
     }
@@ -463,6 +469,12 @@ export default function ConnectionsPage() {
       >
         {setupPlatform && (
           <div className="space-y-5 p-5">
+            {setupError && (
+              <div className="flex items-start gap-2 rounded-xl border border-red-400/25 bg-red-400/[0.07] p-3">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-300" />
+                <p className="text-[12px] leading-5 text-red-200">{setupError}</p>
+              </div>
+            )}
             {setupMode === 'token' && setupConnector && (
               <>
                 <div className="rounded-xl border border-[#00d4aa]/20 bg-[#00d4aa]/[0.05] p-4">

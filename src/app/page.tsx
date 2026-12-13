@@ -1,83 +1,148 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Plus, ArrowLeft, ArrowRight, Layers } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Layers, Plus, AlertCircle } from 'lucide-react'
 import clsx from 'clsx'
+import { PLATFORM_CATALOG } from '@/lib/platform-catalog'
 
-export type PostStatus = 'published' | 'scheduled' | 'draft' | 'failed'
+type PostStatus = 'published' | 'scheduled' | 'draft' | 'failed'
+
+interface Delivery {
+  id: string
+  platform: string
+  status: string
+  externalUrl: string | null
+  error: string | null
+  accountName: string | null
+  accountHandle: string | null
+}
 
 interface Post {
   id: string
-  title: string
-  platform: string
-  handle: string
+  content: string
   status: PostStatus
-  scheduledAt: string
-  likes: string
-  comments: string
-  shares: string
-  art: string
-  artFrom: string
-  artVia: string
-  artTo: string
+  rawStatus: string
+  scheduledAt: string | null
+  publishedAt: string | null
+  createdAt: string
+  deliveries: Delivery[]
 }
 
-interface PlatformRow { id: string; name: string; handle: string; accent: string; posts: Post[] }
+interface PlatformRow {
+  id: string
+  name: string
+  accent: string
+  posts: Post[]
+}
 
-const ROWS: PlatformRow[] = [
-  { id: 'x', name: 'X / Twitter', handle: '@boloposter', accent: '#1d9bf0', posts: [
-    { id: 'x1', title: 'Product launch: “Bolt” — our new AI content engine, live now', platform: 'X', handle: '@boloposter', status: 'published', scheduledAt: '2h ago', likes: '4.2K', comments: '311', shares: '402', art: 'radial', artFrom: '#0a1a2b', artVia: '#1d9bf0', artTo: '#05080f' },
-    { id: 'x2', title: 'Behind the scenes: how we scripted the launch reel', platform: 'X', handle: '@boloposter', status: 'scheduled', scheduledAt: 'Tomorrow · 9:12 AM', likes: '—', comments: '—', shares: '—', art: 'linear', artFrom: '#061018', artVia: '#00f2ea', artTo: '#030a0e' },
-    { id: 'x3', title: 'We grew 3× faster than planned. Here is the exact math.', platform: 'X', handle: '@boloposter', status: 'failed', scheduledAt: 'Yesterday · 6:00 PM', likes: '1.1K', comments: '208', shares: '96', art: 'radial', artFrom: '#101418', artVia: '#00d4aa', artTo: '#050507' },
-  ]},
-  { id: 'instagram', name: 'Instagram', handle: '@boloposter', accent: '#dd2a7b', posts: [
-    { id: 'ig1', title: 'New drop — “Bolt” campaign visuals, shot day', platform: 'Instagram', handle: '@boloposter', status: 'scheduled', scheduledAt: 'Tomorrow · 8:30 AM', likes: '—', comments: '—', shares: '—', art: 'linear', artFrom: '#2b0a14', artVia: '#f58529', artTo: '#12050a' },
-    { id: 'ig2', title: 'POV: your AI writes the caption and you ship the reel', platform: 'Instagram', handle: '@boloposter', status: 'published', scheduledAt: '3 days ago', likes: '12.8K', comments: '940', shares: '210', art: 'radial', artFrom: '#140a1c', artVia: '#8134af', artTo: '#0a0610' },
-  ]},
-  { id: 'linkedin', name: 'LinkedIn', handle: 'in/boloposter', accent: '#0a66c2', posts: [
-    { id: 'li1', title: 'How a solo operator automated their content engine (with receipts)', platform: 'LinkedIn', handle: 'in/boloposter', status: 'published', scheduledAt: 'Yesterday · 12:00 PM', likes: '2.4K', comments: '312', shares: '780', art: 'linear', artFrom: '#06101c', artVia: '#0a66c2', artTo: '#04070d' },
-    { id: 'li2', title: 'Q3 content engine metrics: output ↑ 3.1×, quality ↑ 0.8×', platform: 'LinkedIn', handle: 'in/boloposter', status: 'draft', scheduledAt: 'Unscheduled draft', likes: '—', comments: '—', shares: '—', art: 'radial', artFrom: '#0c1018', artVia: '#22c55e', artTo: '#06090d' },
-  ]},
-  { id: 'tiktok', name: 'TikTok', handle: '@boloposter', accent: '#00f2ea', posts: [
-    { id: 'tt1', title: 'Studio tour: we built the content studio in a weekend', platform: 'TikTok', handle: '@boloposter', status: 'scheduled', scheduledAt: 'Tomorrow · 6:00 PM', likes: '—', comments: '—', shares: '—', art: 'radial', artFrom: '#021416', artVia: '#00f2ea', artTo: '#010909' },
-  ]},
-  { id: 'youtube', name: 'YouTube', handle: '@boloposter', accent: '#ff0000', posts: [
-    { id: 'yt1', title: 'The AI content engine, explained in 9 minutes', platform: 'YouTube', handle: '@boloposter', status: 'published', scheduledAt: '5 days ago', likes: '8.7K', comments: '1.2K', shares: '430', art: 'linear', artFrom: '#160404', artVia: '#ff0000', artTo: '#080303' },
-  ]},
-];
+const PLATFORM_META = new Map(PLATFORM_CATALOG.map((platform) => [platform.id, platform]))
 
 const STATUS_META: Record<PostStatus, { label: string; color: string; bg: string }> = {
   published: { label: 'Published', color: 'text-emerald-400', bg: 'bg-emerald-500/10 border-emerald-500/30' },
   scheduled: { label: 'Scheduled', color: 'text-amber-400', bg: 'bg-amber-500/10 border-amber-500/30' },
   draft: { label: 'Draft', color: 'text-gray-400', bg: 'bg-gray-500/10 border-gray-500/30' },
   failed: { label: 'Failed', color: 'text-red-400', bg: 'bg-red-500/10 border-red-500/30' },
-};
+}
 
-const STAT_STRIP = [
-  { label: 'Published', value: '24', delta: '+12%' },
-  { label: 'Scheduled', value: '7', delta: '+3' },
-  { label: 'Engagement', value: '12.4%', delta: '+2.1%' },
-  { label: 'Connected', value: '6', delta: '' },
-];
+function toStatus(raw: string): PostStatus {
+  if (raw === 'PUBLISHED') return 'published'
+  if (raw === 'SCHEDULED' || raw === 'PUBLISHING') return 'scheduled'
+  if (raw === 'FAILED' || raw === 'PARTIAL') return 'failed'
+  return 'draft'
+}
 
-function TileArtwork({ post }: { post: Post }) {
-  const bg = post.art === 'radial'
-    ? `radial-gradient(circle at 30% 25%, ${post.artVia}, transparent 55%), radial-gradient(circle at 75% 80%, ${post.artTo}, transparent 50%), linear-gradient(160deg, ${post.artFrom}, #050507)`
-    : `linear-gradient(${post.artFrom} 0%, ${post.artVia} 55%, ${post.artTo} 100%)`;
-  return <div className="tile-artwork absolute inset-0" style={{ backgroundImage: bg }} />;
+function accentOf(platform: string): string {
+  return PLATFORM_META.get(platform)?.accent ?? '#3f3f46'
+}
+
+function nameOf(platform: string): string {
+  return PLATFORM_META.get(platform)?.name ?? platform
+}
+
+function TileArtwork({ accent }: { accent: string }) {
+  const backgroundImage = `radial-gradient(circle at 30% 25%, ${accent}, transparent 55%), linear-gradient(160deg, #0a0a0f, #050507)`
+  return <div className="tile-artwork absolute inset-0" style={{ backgroundImage }} />
 }
 
 function StatusChip({ status }: { status: PostStatus }) {
-  const meta = STATUS_META[status];
-  return <span className={clsx('px-2 py-0.5 rounded-full border text-[10px] font-medium uppercase tracking-wide', meta.bg, meta.color)}>{meta.label}</span>;
+  const meta = STATUS_META[status]
+  return <span className={clsx('px-2 py-0.5 rounded-full border text-[10px] font-medium uppercase tracking-wide', meta.bg, meta.color)}>{meta.label}</span>
+}
+
+function whenLabel(post: Post): string {
+  if (post.status === 'scheduled' && post.scheduledAt) {
+    return new Date(post.scheduledAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+  if (post.publishedAt) {
+    return new Date(post.publishedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  }
+  return new Date(post.createdAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 export default function DashboardPage() {
-  const [focusedId, setFocusedId] = useState<string | null>(null);
-  const [view, setView] = useState<'wall' | 'list'>('wall');
+  const [posts, setPosts] = useState<Post[]>([])
+  const [connectedCount, setConnectedCount] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [view, setView] = useState<'wall' | 'list'>('wall')
+  const [focusedId, setFocusedId] = useState<string | null>(null)
 
-  const allPosts = useMemo(() => ROWS.flatMap((r) => r.posts.map((p) => ({ ...p, row: r }))), []);
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [postResponse, accountResponse] = await Promise.all([
+        fetch('/api/posts', { cache: 'no-store' }),
+        fetch('/api/oauth/accounts', { cache: 'no-store' }),
+      ])
+      if (!postResponse.ok) throw new Error('The posts could not be loaded.')
+      if (!accountResponse.ok) throw new Error('The connections could not be loaded.')
+
+      const postData = await postResponse.json()
+      const accountData = await accountResponse.json()
+      setPosts((postData.posts || []) as Post[])
+      setConnectedCount(new Set((accountData.accounts || []).map((account: { provider: string }) => account.provider)).size)
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Could not load the dashboard.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { void load() }, [load])
+
+  const rows = useMemo<PlatformRow[]>(() => {
+    const byPlatform = new Map<string, Post[]>()
+    for (const post of posts) {
+      const platform = post.deliveries[0]?.platform
+      if (!platform) continue
+      if (!byPlatform.has(platform)) byPlatform.set(platform, [])
+      byPlatform.get(platform)!.push(post)
+    }
+    return Array.from(byPlatform.entries()).map(([id, platformPosts]) => ({
+      id,
+      name: nameOf(id),
+      accent: accentOf(id),
+      posts: platformPosts,
+    }))
+  }, [posts])
+
+  const statStrip = useMemo(() => {
+    const published = posts.filter((post) => post.status === 'published').length
+    const scheduled = posts.filter((post) => post.status === 'scheduled').length
+    const failed = posts.filter((post) => post.status === 'failed').length
+    const deliveries = posts.reduce((total, post) => total + post.deliveries.length, 0)
+    return [
+      { label: 'Published', value: String(published) },
+      { label: 'Scheduled', value: String(scheduled) },
+      { label: 'Failed', value: String(failed) },
+      { label: 'Deliveries', value: String(deliveries) },
+      { label: 'Connected', value: String(connectedCount) },
+    ]
+  }, [posts, connectedCount])
+
+  const focused = posts.find((post) => post.id === focusedId) ?? null
 
   return (
     <>
@@ -87,14 +152,14 @@ export default function DashboardPage() {
           <div className="flex items-center justify-between px-4 md:px-6 pt-5 pb-4">
             <div>
               <h1 className="text-[22px] font-bold tracking-tight">Content Wall</h1>
-              <p className="text-[13px] text-white/40 mt-0.5">Every post across every platform, as posters in a catalog.</p>
+              <p className="text-[13px] text-white/40 mt-0.5">Every post of this workspace, as posters in a catalog.</p>
             </div>
             <div className="flex items-center gap-2">
               <div className="flex bg-white/5 border border-white/10 rounded-lg p-0.5">
                 <button onClick={() => setView('wall')} className={`px-3 py-1.5 text-[12px] font-medium rounded-md ${view === 'wall' ? 'bg-white/10 text-white' : 'text-white/40'}`}>Wall</button>
                 <button onClick={() => setView('list')} className={`px-3 py-1.5 text-[12px] font-medium rounded-md ${view === 'list' ? 'bg-white/10 text-white' : 'text-white/40'}`}>List</button>
               </div>
-              <button className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#00d4aa] text-white text-[12.5px] font-semibold hover:bg-[#00b894] transition-colors">
+              <button onClick={() => window.location.assign('/calendar?compose=1')} className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#00d4aa] text-white text-[12.5px] font-semibold hover:bg-[#00b894] transition-colors">
                 <Plus className="w-3.5 h-3.5" /> New Post
               </button>
             </div>
@@ -102,41 +167,78 @@ export default function DashboardPage() {
 
           {/* Stat strip */}
           <div className="flex items-center gap-6 px-4 md:px-6 pb-4 overflow-x-auto scrollbar-hide">
-            {STAT_STRIP.map((s) => (
-              <div key={s.label} className="flex items-baseline gap-2 whitespace-nowrap">
-                <span className="text-[11px] text-white/40 uppercase tracking-wide font-mono">{s.label}</span>
-                <span className="text-[16px] font-bold">{s.value}</span>
-                {s.delta && <span className="text-[11px] text-emerald-400 font-medium">{s.delta}</span>}
+            {statStrip.map((entry) => (
+              <div key={entry.label} className="flex items-baseline gap-2 whitespace-nowrap">
+                <span className="text-[11px] text-white/40 uppercase tracking-wide font-mono">{entry.label}</span>
+                <span className="text-[16px] font-bold">{entry.value}</span>
               </div>
             ))}
           </div>
 
-          {/* Rows */}
-          <div className="space-y-6 pb-16">
-            <div>
-              <div className="px-4 md:px-6 pb-2 flex items-center gap-2">
-                <Layers className="w-3.5 h-3.5 text-white/40" />
-                <span className="text-[11px] text-white/40 uppercase tracking-wider font-mono">Cross-platform mix</span>
-              </div>
-              <WallRow posts={allPosts.filter((p) => p.status === 'draft' || p.status === 'failed')} />
+          {error && (
+            <div className="mx-4 md:mx-6 mb-4 rounded-xl border border-red-400/20 bg-red-400/5 p-4 text-[13px] text-red-200 flex items-center justify-between gap-4">
+              <span className="flex items-center gap-2"><AlertCircle className="w-4 h-4 shrink-0" />{error}</span>
+              <button onClick={() => void load()} className="shrink-0 rounded-lg border border-white/15 px-3 py-1.5 text-[12px] hover:bg-white/10">Try again</button>
             </div>
-            {ROWS.map((row) => (
-              <div key={row.id}>
-                <div className="px-4 md:px-6 pb-2 flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full" style={{ background: row.accent }} />
-                  <h2 className="text-[14px] font-semibold">{row.name}</h2>
-                  <span className="text-[11px] text-white/30 font-mono">{row.posts.length} posts</span>
-                  <a href={`/${row.id}`} className="ml-auto text-[12px] text-white/50 hover:text-white flex items-center gap-1">View all <ArrowRight className="w-3 h-3" /></a>
-                </div>
-                <WallRow posts={row.posts} />
+          )}
+
+          {loading ? (
+            <div className="px-4 md:px-6 pb-16">
+              <div className="h-40 animate-pulse rounded-xl border border-white/10 bg-white/5" />
+            </div>
+          ) : posts.length === 0 ? (
+            <div className="px-4 md:px-6 pb-16">
+              <div className="rounded-xl border border-dashed border-white/15 py-16 text-center">
+                <p className="text-white/50 text-[13px]">Nothing published yet.</p>
+                <p className="mt-1 text-[12px] text-white/30">
+                  Write a post in the <a href="/studio" className="text-[#5ee7c6] hover:underline">Studio</a> or schedule one from the{' '}
+                  <a href="/calendar" className="text-[#5ee7c6] hover:underline">Calendar</a>.
+                </p>
               </div>
-            ))}
-          </div>
+            </div>
+          ) : view === 'wall' ? (
+            /* Rows */
+            <div className="space-y-6 pb-16">
+              {rows.map((row) => (
+                <div key={row.id}>
+                  <div className="px-4 md:px-6 pb-2 flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full" style={{ background: row.accent }} />
+                    <h2 className="text-[14px] font-semibold">{row.name}</h2>
+                    <span className="text-[11px] text-white/30 font-mono">{row.posts.length} posts</span>
+                    <a href="/calendar" className="ml-auto text-[12px] text-white/50 hover:text-white flex items-center gap-1">Open calendar <ArrowRight className="w-3 h-3" /></a>
+                  </div>
+                  <WallRow posts={row.posts} onOpen={setFocusedId} />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="px-4 md:px-6 pb-16 space-y-2">
+              {posts.map((post) => {
+                const platform = post.deliveries[0]?.platform ?? ''
+                return (
+                  <button
+                    key={post.id}
+                    onClick={() => setFocusedId(post.id)}
+                    className="w-full text-left flex items-center gap-4 rounded-xl border border-white/10 bg-white/[0.025] p-4 hover:border-white/20 transition-colors"
+                  >
+                    <span className="w-10 h-10 rounded-xl shrink-0" style={{ background: accentOf(platform) }} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-medium">{post.content || 'Media post'}</span>
+                      <span className="block text-[11px] text-white/40">
+                        {nameOf(platform)} · {post.deliveries.length} deliver{post.deliveries.length === 1 ? 'y' : 'ies'} · {whenLabel(post)}
+                      </span>
+                    </span>
+                    <StatusChip status={post.status} />
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
 
-      {/* Focused tile detail — streaming wall pattern */}
+      {/* Focused tile detail */}
       <AnimatePresence>
-        {focusedId && (
+        {focused && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -148,26 +250,41 @@ export default function DashboardPage() {
               <button onClick={() => setFocusedId(null)} className="flex items-center gap-2 text-[13px] text-white/50 hover:text-white mb-4">
                 <ArrowLeft className="w-4 h-4" /> Back to wall
               </button>
-              {ROWS.flatMap((r) => r.posts.map((p) => p.id === focusedId ? (
-                <div key={p.id}>
-                  <div className="aspect-[2/3] rounded-xl overflow-hidden relative mb-4">
-                    <TileArtwork post={p} />
-                  </div>
-                  <div className="flex items-center gap-2 mb-2">
-                    <StatusChip status={p.status} />
-                    <span className="text-[12px] text-white/40">{p.platform} · {p.handle}</span>
-                  </div>
-                  <h2 className="text-[20px] font-bold tracking-tight">{p.title}</h2>
-                  <p className="text-[13px] text-white/50 mt-2">{p.scheduledAt}</p>
-                  <div className="flex gap-4 mt-5 text-[12px] text-white/50">
-                    <span>♥ {p.likes}</span><span>💬 {p.comments}</span><span>↗ {p.shares}</span>
-                  </div>
-                  <div className="flex gap-2 mt-6">
-                    <button onClick={() => window.location.assign('/calendar?compose=1')} className="flex-1 px-4 py-2.5 rounded-lg bg-[#00d4aa] text-white text-[13px] font-semibold">Publish Now</button>
-                    <button onClick={() => window.location.assign('/calendar?compose=1')} className="flex-1 px-4 py-2.5 rounded-lg bg-white/8 border border-white/10 text-white text-[13px] font-semibold">Reschedule</button>
-                  </div>
+              <div className="mb-4">
+                <div className="aspect-[2/3] rounded-xl overflow-hidden relative">
+                  <TileArtwork accent={accentOf(focused.deliveries[0]?.platform ?? '')} />
                 </div>
-              ) : null))}
+                <div className="flex items-center gap-2 mb-2 mt-4">
+                  <StatusChip status={focused.status} />
+                  <span className="text-[12px] text-white/40">
+                    {focused.deliveries.map((delivery) => nameOf(delivery.platform)).join(', ') || 'No account'}
+                  </span>
+                </div>
+                <h2 className="text-[20px] font-bold tracking-tight whitespace-pre-wrap">{focused.content || 'Media post'}</h2>
+                <p className="text-[13px] text-white/50 mt-2">{whenLabel(focused)}</p>
+
+                <div className="mt-5 space-y-2">
+                  {focused.deliveries.map((delivery) => (
+                    <div key={delivery.id} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2">
+                      <span className="text-[12px] text-white/60">
+                        {nameOf(delivery.platform)} · {delivery.accountHandle || delivery.accountName || 'connected account'}
+                      </span>
+                      {delivery.externalUrl ? (
+                        <a href={delivery.externalUrl} target="_blank" rel="noreferrer" className="text-[12px] text-[#5ee7c6] hover:underline">Open post</a>
+                      ) : delivery.error ? (
+                        <span className="text-[11px] text-red-300 max-w-[50%] text-right">{delivery.error}</span>
+                      ) : (
+                        <span className="text-[11px] text-white/30">{delivery.status.toLowerCase()}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex gap-2 mt-6">
+                  <button onClick={() => window.location.assign('/calendar?compose=1')} className="flex-1 px-4 py-2.5 rounded-lg bg-[#00d4aa] text-white text-[13px] font-semibold">New post</button>
+                  <button onClick={() => window.location.assign('/calendar')} className="flex-1 px-4 py-2.5 rounded-lg bg-white/8 border border-white/10 text-white text-[13px] font-semibold">Open calendar</button>
+                </div>
+              </div>
             </div>
           </motion.div>
         )}
@@ -176,34 +293,41 @@ export default function DashboardPage() {
   );
 }
 
-function WallRow({ posts }: { posts: Post[] }) {
-  const [focusedId, setFocusedId] = useState<string | null>(null);
+function WallRow({ posts, onOpen }: { posts: Post[]; onOpen: (id: string) => void }) {
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
 
   return (
     <div className="relative group">
       <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-2 px-4 md:px-6 scroll-smooth snap-x">
         {posts.map((post) => {
-          const isFocused = focusedId === post.id;
+          const isFocused = hoveredId === post.id
+          const accent = accentOf(post.deliveries[0]?.platform ?? '')
           return (
-            <div key={post.id} className="snap-start shrink-0 w-[140px] md:w-[160px]" onClick={() => setFocusedId(isFocused ? null : post.id)}>
-              <div className={clsx('relative rounded-lg overflow-hidden border transition-all duration-300 cursor-pointer', isFocused ? 'border-[#00d4aa] scale-[1.03] shadow-[0_0_30px_rgba(229,9,20,0.25)]' : 'border-white/10 hover:border-white/20')}>
+            <div
+              key={post.id}
+              className="snap-start shrink-0 w-[140px] md:w-[160px]"
+              onClick={() => onOpen(post.id)}
+              onMouseEnter={() => setHoveredId(post.id)}
+              onMouseLeave={() => setHoveredId(null)}
+            >
+              <div className={clsx('relative rounded-lg overflow-hidden border transition-all duration-300 cursor-pointer', isFocused ? 'border-[#00d4aa] scale-[1.03] shadow-[0_0_30px_rgba(0,212,170,0.2)]' : 'border-white/10 hover:border-white/20')}>
                 <div className="aspect-[2/3] w-full">
-                  <TileArtwork post={post} />
+                  <TileArtwork accent={accent} />
                 </div>
                 <div className="absolute inset-x-0 bottom-0 p-2 bg-gradient-to-t from-black/90 via-black/40 to-transparent">
-                  <div className="text-[11px] font-medium leading-tight line-clamp-2">{post.title}</div>
+                  <div className="text-[11px] font-medium leading-tight line-clamp-2">{post.content || 'Media post'}</div>
                 </div>
                 {isFocused && (
                   <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="absolute inset-0 p-2 flex flex-col">
                     <StatusChip status={post.status} />
-                    <div className="mt-auto text-[10px] text-white/50 font-mono">{post.scheduledAt}</div>
+                    <div className="mt-auto text-[10px] text-white/50 font-mono">{whenLabel(post)}</div>
                   </motion.div>
                 )}
               </div>
             </div>
-          );
+          )
         })}
       </div>
     </div>
-  );
+  )
 }

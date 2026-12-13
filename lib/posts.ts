@@ -1,6 +1,7 @@
 import { ApiError } from './api'
 import { publishToAccount, PublishError } from './publish'
 import { prisma } from './prisma'
+import { dispatchWebhook } from './webhooks'
 import { decodeStringArray, encodeStringArray, resourceIdSchema } from './validation'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
@@ -294,6 +295,16 @@ export async function publishPost(postId: string, userId: string): Promise<Publi
         },
       })
       published += 1
+
+      await dispatchWebhook(post.userId, {
+        event: 'post.published',
+        postId: post.id,
+        platform: delivery.platform,
+        accountId: delivery.socialAccountId,
+        externalId: result.externalId,
+        externalUrl: result.externalUrl,
+        content: post.content,
+      })
     } catch (error) {
       const message =
         error instanceof PublishError ? error.message : 'The post could not be published'
@@ -302,6 +313,14 @@ export async function publishPost(postId: string, userId: string): Promise<Publi
         data: { status: DELIVERY_STATUS.FAILED, error: message },
       })
       failed += 1
+
+      await dispatchWebhook(post.userId, {
+        event: 'post.failed',
+        postId: post.id,
+        platform: delivery.platform,
+        accountId: delivery.socialAccountId,
+        content: post.content,
+      })
     }
   }
 
