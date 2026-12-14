@@ -1,8 +1,9 @@
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { ApiError } from './api'
-import { getFileType, MAX_UPLOAD_BYTES } from './storage'
-import { decodeStringArray, resourceIdSchema, shortNameSchema, tagsSchema } from './validation'
+import { prisma } from './prisma'
+import { getFileType, MAX_UPLOAD_BYTES, removeStoredFile, writeGeneratedFile } from './storage'
+import { decodeStringArray, encodeStringArray, resourceIdSchema, shortNameSchema, tagsSchema } from './validation'
 
 export interface StoredFileContract {
   id: string
@@ -150,5 +151,87 @@ export function toStoredFileContract(file: FileWithProject): StoredFileContract 
     width: file.width,
     height: file.height,
     duration: file.duration,
+  }
+}
+
+/**
+ * What kind of picture the bytes really are.
+ *
+ * A provider may say a picture is a PNG and send a JPEG. The bytes are what
+ * the platform will look at, so they are what decides.
+ */
+export function sniffImageType(buffer: Buffer): string {
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47
+  ) {
+    return 'image/png'
+  }
+  if (buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return 'image/webp'
+  }
+  if (buffer.length >= 6 && buffer.subarray(0, 6).toString('ascii').startsWith('GIF8')) {
+    return 'image/gif'
+  }
+  return 'image/png'
+}
+
+/**
+ * Puts a picture that a model drew into the library.
+ *
+ * A picture that only lives at the address of the provider cannot be
+ * published: most platforms fetch the file themselves, and the address of a
+ * provider is often gone within the hour. The picture is therefore kept here,
+ * where the publisher can pick it up.
+ */
+export async function storeDrawnPicture(
+  userId: string,
+  image: { url?: string; data?: string; mimeType: string },
+  name = 'drawn picture',
+): Promise<StoredFileContract> {
+  let buffer: Buffer
+
+  if (image.data) {
+    buffer = Buffer.from(image.data, 'base64')
+  } else if (image.url) {
+    const response = await fetch(image.url, { signal: AbortSignal.timeout(60_000) }).catch(() => null)
+    if (!response || !response.ok) {
+      throw new ApiError('The picture could not be fetched from the provider', 502)
+    }
+    buffer = Buffer.from(await response.arrayBuffer())
+  } else {
+    throw new ApiError('The model returned no picture', 502)
+  }
+
+  validateUploadSize(buffer.byteLength, null)
+
+  // The bytes decide what the picture is, not what the provider said.
+  const mimeType = sniffImageType(buffer)
+  const extension = mimeType === 'image/jpeg' ? 'jpg' : mimeType.split('/')[1] ?? 'png'
+  const fileName = `${name.replace(/\.[a-z0-9]+$/i, '')}.${extension.replace(/[^a-z0-9]/gi, '')}`
+  const storedPath = await writeGeneratedFile(fileName, buffer)
+
+  try {
+    const file = await prisma.file.create({
+      data: {
+        userId,
+        name: fileName,
+        path: storedPath,
+        size: buffer.byteLength,
+        mimeType,
+        tags: encodeStringArray(['drawn']),
+      },
+      include: fileInclude,
+    })
+    return toStoredFileContract(file)
+  } catch (error) {
+    await removeStoredFile(storedPath).catch(() => undefined)
+    throw error
   }
 }

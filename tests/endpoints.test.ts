@@ -34,6 +34,8 @@ describe('OpenAI compatible endpoints', () => {
     baseUrl: 'https://gateway.example.com/v1',
     apiKey: 'sk-test',
     models: ['my-model', 'my-fast-model'],
+    imageModels: [] as string[],
+    imageRoute: null as boolean | null,
   }
 
   it('offers the models of the endpoint in the model list', async () => {

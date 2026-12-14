@@ -396,6 +396,28 @@ export const PUBLISH_ADAPTERS: Record<string, PublishAdapter> = {
  */
 for (const connector of QUICK_CONNECTORS) {
   PUBLISH_ADAPTERS[connector.platform] = async (account, request) => {
+    // A picture is never left out quietly. If the platform cannot take it,
+    // the post fails and says why, rather than going out as text only and
+    // being reported as published.
+    if (request.media.length && connector.media === 'none') {
+      throw new PublishError(
+        `${connector.name} posts text only, so the picture was left out. Remove the picture from this post, or publish it to a platform that takes one.`,
+        'unsupported_media',
+      )
+    }
+    if (request.media.length && connector.media === 'url' && !request.media.some((entry) => entry.url)) {
+      throw new PublishError(
+        `${connector.name} fetches the picture from a public address. Attach a link to the picture instead of a file from the library.`,
+        'unsupported_media',
+      )
+    }
+    if (request.media.length && connector.media === 'bytes' && !request.media.some((entry) => entry.buffer)) {
+      throw new PublishError(
+        `${connector.name} needs the file itself, not a link. Upload the picture to the library and publish again.`,
+        'unsupported_media',
+      )
+    }
+
     const values: Record<string, string> = { ...account.config }
     values[connector.secretField] = account.accessToken
     if (connector.idField) values[connector.idField] = account.providerAccountId

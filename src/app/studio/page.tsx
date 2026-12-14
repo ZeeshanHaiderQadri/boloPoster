@@ -29,6 +29,7 @@ import clsx from 'clsx'
 import { toast } from 'sonner'
 import { Dialog } from '@/components/ui/dialog'
 import { PLATFORM_CATALOG } from '@/lib/platform-catalog'
+import { composeTextOnImage } from '@/lib/studio/compose'
 import { templatesByCategory, type StudioTemplate } from '@/lib/studio/templates'
 
 type StudioMode = 'post' | 'text' | 'image' | 'html'
@@ -39,6 +40,8 @@ interface AiModel {
   model: string
   label: string
   type: 'text' | 'image'
+  /** Whether the model can also draw. */
+  draws?: boolean
 }
 
 interface AiProvider {
@@ -177,7 +180,12 @@ export default function StudioPage() {
   useEffect(() => { void load() }, [load])
 
   const textModels = useMemo(() => models.filter((model) => model.type === 'text'), [models])
-  const imageModels = useMemo(() => models.filter((model) => model.type === 'image'), [models])
+  // A model that lets the endpoint pick for itself is a text model and a
+  // picture maker at the same time.
+  const imageModels = useMemo(
+    () => models.filter((model) => model.type === 'image' || model.draws),
+    [models],
+  )
   const activeModel = models.find((model) => model.id === (mode === 'image' ? imageModelId : modelId))
   const templateGroups = useMemo(() => templatesByCategory(), [])
   const connectedPlatforms = useMemo(
@@ -227,6 +235,19 @@ export default function StudioPage() {
     }
   }
 
+  /** Puts a picture the app made into the library. */
+  async function uploadBlob(blob: Blob, name: string): Promise<LibraryFile> {
+    const body = new FormData()
+    body.append('file', new File([blob], `${name}.png`, { type: blob.type || 'image/png' }))
+    body.append('name', name)
+    const response = await fetch('/api/files', { method: 'POST', body })
+    if (!response.ok) throw new Error(await readError(response))
+    const data = await response.json()
+    const stored = data.file as LibraryFile
+    setFiles((current) => [stored, ...current])
+    return stored
+  }
+
   async function generate() {
     if (!prompt.trim()) {
       toast.error('Describe what you want to write about.')
@@ -269,8 +290,36 @@ export default function StudioPage() {
       })
       if (!response.ok) throw new Error(await readError(response))
       const data = await response.json()
-      setResults(data.results || [])
-      const failures = (data.results || []).filter((result: GeneratedResult) => result.error).length
+      const generated = (data.results || []) as GeneratedResult[]
+
+      // The words are drawn onto the picture itself, so the picture that goes
+      // out carries them and needs nothing from the platform.
+      if (mode === 'post' && wrapText) {
+        const picture = attachments.find((attachment) => attachment.kind === 'image')
+        if (picture) {
+          await Promise.all(
+            generated.map(async (result) => {
+              if (!result.content) return
+              try {
+                const composed = await composeTextOnImage({
+                  imageUrl: picture.url,
+                  text: result.content,
+                  position: wrapPosition,
+                })
+                const stored = await uploadBlob(composed.blob, 'post with text')
+                URL.revokeObjectURL(composed.url)
+                result.image = { url: stored.url, mimeType: stored.mimeType }
+              } catch (composeError) {
+                result.publishError =
+                  composeError instanceof Error ? composeError.message : 'The picture could not be made.'
+              }
+            }),
+          )
+        }
+      }
+
+      setResults(generated)
+      const failures = generated.filter((result: GeneratedResult) => result.error).length
       if (failures) toast.error(`${failures} post${failures === 1 ? '' : 's'} could not be written.`)
       else toast.success('Content ready.')
     } catch (generateError) {
@@ -292,12 +341,18 @@ export default function StudioPage() {
 
     setPublishing(result.platform)
     try {
+      // The picture of the result is the picture that goes out. Without one,
+      // the attachments of the composer are used.
+      const media = result.image?.url
+        ? [result.image.url]
+        : attachments.map((attachment) => attachment.url)
+
       const createResponse = await fetch('/api/posts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           content: result.content ?? result.html ?? '',
-          mediaUrls: attachments.map((attachment) => attachment.url),
+          mediaUrls: media,
           accountIds: [account.id],
         }),
       })
@@ -828,7 +883,10 @@ export default function StudioPage() {
               const meta = PLATFORM_CATALOG.find((platform) => platform.id === result.platform)
               const account = accounts.find((entry) => entry.provider === result.platform)
               const image = attachments.find((attachment) => attachment.kind === 'image')
-              const wrap = mode === 'post' && wrapText && image
+              // When the words were drawn onto the picture, the picture is the
+              // preview. Laying them over it again would show them twice.
+              const composed = Boolean(result.image?.url)
+              const wrap = mode === 'post' && wrapText && image && !composed
               const previewSrc =
                 result.image?.url
                 ?? (result.image?.data ? `data:${result.image.mimeType};base64,${result.image.data}` : undefined)

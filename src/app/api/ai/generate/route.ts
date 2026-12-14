@@ -6,6 +6,7 @@ import { getProviderContext } from '@/lib/ai/context'
 import { generateImage, generateText } from '@/lib/ai/generate'
 import { buildHtmlPrompt, looksLikeHtml, sanitizeHtml } from '@/lib/ai/html'
 import { buildSystemPrompt, buildUserPrompt } from '@/lib/ai/prompts'
+import { storeDrawnPicture } from '@/lib/files'
 import { PLATFORM_CATALOG } from '@/lib/platform-catalog'
 import { getWorkspaceUser } from '@/lib/workspace'
 
@@ -59,12 +60,20 @@ export async function POST(request: NextRequest) {
     if (input.mode === 'image') {
       const platformId = input.platforms[0]
       const platform = catalogById.get(platformId)
-      const image = await generateImage({
+      const drawn = await generateImage({
         modelId: input.model,
         prompt: buildUserPrompt(input.prompt, platform, { tone: input.tone, keywords: input.keywords }),
         context,
       })
-      return jsonResponse({ model: input.model, mode: input.mode, results: [{ platform: platformId, image }] })
+
+      // The picture is kept in the library, because the publisher has to be
+      // able to pick it up again when the post goes out.
+      const stored = await storeDrawnPicture(user.id, drawn, 'drawn picture')
+      return jsonResponse({
+        model: input.model,
+        mode: input.mode,
+        results: [{ platform: platformId, image: { url: stored.url, mimeType: stored.mimeType } }],
+      })
     }
 
     // A post with text, and the image that goes with it.

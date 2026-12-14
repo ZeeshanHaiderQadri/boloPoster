@@ -37,6 +37,15 @@ export interface ResolveContext {
   knownChats?: KnownChat[]
 }
 
+/**
+ * What a platform can do with the picture of a post.
+ *
+ * `none` means the platform posts text only, `url` means the picture has to
+ * sit at an address the platform can fetch, and `bytes` means the platform
+ * takes the file itself.
+ */
+export type MediaCapability = 'none' | 'url' | 'bytes'
+
 export interface QuickConnector {
   platform: string
   name: string
@@ -59,13 +68,68 @@ export interface QuickConnector {
   resolve(values: Record<string, string>, context?: ResolveContext): Promise<QuickAccount[]>
   /** Posts a message with the credential. */
   publish(values: Record<string, string>, content: string, media: ResolvedMedia[]): Promise<PublishResult>
+  /** What the platform can take along with the text. */
+  media: MediaCapability
   /** The field that holds the secret when the connection is stored. */
   secretField: string
   /** The field that holds the id of the account when it is stored. */
   idField?: string
 }
 
-async function readJson(url: string, init: RequestInit = {}, attempt = 0): Promise<any> {
+/**
+ * A file the platform can receive.
+ *
+ * Some platforms fetch the picture from an address, others want the bytes.
+ * Both are built here so every connector does it the same way.
+ */
+export function mediaForm(
+  media: ResolvedMedia[] | undefined,
+  field: string,
+  platform: string,
+): { form: FormData; file: ResolvedMedia } | null {
+  const picture = media?.find((entry) => entry.buffer || entry.url)
+  if (!picture) return null
+
+  const form = new FormData()
+  if (picture.buffer) {
+    form.append(field, new Blob([picture.buffer], { type: picture.mimeType }), picture.filename)
+  } else {
+    form.append(field, picture.url as string)
+  }
+  return { form, file: picture }
+}
+
+/** The bytes of a picture, for the platforms that fetch nothing. */
+export function requireMediaBytes(
+  media: ResolvedMedia[] | undefined,
+  platform: string,
+): ResolvedMedia {
+  const picture = media?.find((entry) => entry.buffer)
+  if (!picture) {
+    throw new PublishError(
+      `${platform} needs the file itself, not a link. Upload the picture to the library and publish again.`,
+      'unsupported_media',
+    )
+  }
+  return picture
+}
+
+/** The address of a picture, for the platforms that fetch it themselves. */
+export function requireMediaUrl(
+  media: ResolvedMedia[] | undefined,
+  platform: string,
+): string {
+  const picture = media?.find((entry) => entry.url)
+  if (!picture) {
+    throw new PublishError(
+      `${platform} fetches the picture from a public address. Attach a link to the picture instead of a file from the library.`,
+      'unsupported_media',
+    )
+  }
+  return picture.url as string
+}
+
+async function readJson<T = any>(url: string, init: RequestInit = {}, attempt = 0): Promise<T> {
   let response: Response
   try {
     response = await fetch(url, {
@@ -80,10 +144,17 @@ async function readJson(url: string, init: RequestInit = {}, attempt = 0): Promi
       return readJson(url, init, 1)
     }
     const name = error instanceof Error ? error.name : ''
-    if (name === 'TimeoutError' || name === 'AbortError') {
+    const cause = (error as { cause?: { code?: string } }).cause
+    if (cause?.code === 'UND_ERR_CONNECT_TIMEOUT') {
+      throw new PublishError(
+        'The platform could not be reached. Check the internet connection of this machine.',
+        'publish_failed',
+      )
+    }
+    if (name === 'TimeoutError' || name === 'AbortError' || cause?.code === 'UND_ERR_HEADERS_TIMEOUT') {
       throw new PublishError('The platform did not answer in time. Try again in a moment.', 'publish_failed')
     }
-    if (name === 'TypeError') {
+    if (name === 'TypeError' && !cause?.code) {
       throw new PublishError('The address of the platform could not be built from what was filled in.', 'publish_failed')
     }
     throw new PublishError(
@@ -109,7 +180,7 @@ async function readJson(url: string, init: RequestInit = {}, attempt = 0): Promi
       (typeof payload === 'string' ? payload.slice(0, 200) : '')
     throw new PublishError(detail || `The platform returned ${response.status}`, 'publish_failed')
   }
-  return payload
+  return payload as T
 }
 
 function requireValue(values: Record<string, string>, key: string, label: string): string {
@@ -241,37 +312,103 @@ const telegram: QuickConnector = {
     }))
   },
 
-  async publish(values, content) {
+  async publish(values, content, media) {
     const token = requireValue(values, 'token', 'The bot token').replace(/\s+/g, '')
     const chatId = normaliseTelegramChat(requireValue(values, 'chatId', 'The channel'))
+    const picture = media?.find((entry) => entry.buffer || entry.url)
+
+    // Telegram keeps the text of a picture in its caption, and a caption holds
+    // 1024 characters. A longer post is a picture with a caption and a
+    // message of its own.
+    const CAPTION_LIMIT = 1024
+
+    if (!picture) {
+      let data: any
+      try {
+        data = await readJson(`https://api.telegram.org/bot${token}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chat_id: chatId, text: content, disable_web_page_preview: false }),
+        })
+      } catch (error) {
+        throw await describeTelegramFailure(token, error)
+      }
+      if (!data.ok) throw new PublishError('Telegram rejected the message', 'publish_failed')
+      return { externalId: String(data.result?.message_id ?? ''), externalUrl: `https://t.me/c/${chatId.replace('-100', '')}/${data.result?.message_id ?? ''}` }
+    }
+
+    const kind = picture.mimeType.startsWith('image/')
+      ? 'photo'
+      : picture.mimeType.startsWith('video/')
+        ? 'video'
+        : 'document'
+    const method = kind === 'photo' ? 'sendPhoto' : kind === 'video' ? 'sendVideo' : 'sendDocument'
+
+    const form = new FormData()
+    form.append('chat_id', chatId)
+    if (picture.buffer) {
+      form.append(kind, new Blob([picture.buffer], { type: picture.mimeType }), picture.filename)
+    } else {
+      form.append(kind, picture.url as string)
+    }
+    const caption = content.slice(0, CAPTION_LIMIT)
+    if (caption) form.append('caption', caption)
+
     let data: any
     try {
-      data = await readJson(`https://api.telegram.org/bot${token}/sendMessage`, {
+      data = await readJson(`https://api.telegram.org/bot${token}/${method}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: chatId, text: content, disable_web_page_preview: false }),
+        body: form,
       })
     } catch (error) {
-      const message = error instanceof Error ? error.message : ''
-      if (message.includes('not a member of the channel')) {
-        throw new PublishError(
-          'The bot is not in that channel. Add BoloBabu_bot to it as an administrator, then publish again.',
-          'not_connected',
-        )
-      }
-      if (message.includes('bot is not a member')) {
-        throw new PublishError(
-          'The bot is not in that chat. Add it to the group or channel as an administrator, then publish again.',
-          'not_connected',
-        )
-      }
-      throw error
+      throw await describeTelegramFailure(token, error)
     }
-    if (!data.ok) throw new PublishError('Telegram rejected the message', 'publish_failed')
-    return { externalId: String(data.result?.message_id ?? ''), externalUrl: `https://t.me/c/${chatId.replace('-100', '')}/${data.result?.message_id ?? ''}` }
+    if (!data.ok) throw new PublishError('Telegram rejected the picture', 'publish_failed')
+
+    const messageId = String(data.result?.message_id ?? '')
+
+    // The rest of a long post goes as a message of its own.
+    const rest = content.slice(CAPTION_LIMIT)
+    if (rest.trim()) {
+      await readJson(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text: rest }),
+      }).catch(() => undefined)
+    }
+
+    return {
+      externalId: messageId,
+      externalUrl: `https://t.me/c/${chatId.replace('-100', '')}/${messageId}`,
+    }
   },
+  media: 'bytes',
   secretField: 'token',
   idField: 'chatId',
+}
+
+/**
+ * Turns a refusal by Telegram into a sentence that says what to do.
+ *
+ * The bot itself is named, because "the bot" is not much help when a channel
+ * holds several of them.
+ */
+async function describeTelegramFailure(token: string, error: unknown): Promise<PublishError> {
+  const message = error instanceof Error ? error.message : ''
+  if (message.includes('not a member of the channel') || message.includes('bot is not a member')) {
+    let name = 'the bot'
+    try {
+      const me = await readJson(`https://api.telegram.org/bot${token}/getMe`)
+      if (me?.result?.username) name = `@${me.result.username}`
+    } catch {
+      // The name is a nicety. The rest of the sentence still stands.
+    }
+    return new PublishError(
+      `${name} is not in that chat. Add it to the channel as an administrator, then publish again.`,
+      'not_connected',
+    )
+  }
+  return error instanceof PublishError ? error : new PublishError(message || 'Telegram refused the post')
 }
 
 const discord: QuickConnector = {
@@ -298,16 +435,37 @@ const discord: QuickConnector = {
     })
     return [{ providerAccountId: channelId, name: channel?.name ?? 'Discord channel' }]
   },
-  async publish(values, content) {
+  async publish(values, content, media) {
     const token = requireValue(values, 'token', 'The bot token')
     const channelId = requireValue(values, 'channelId', 'The channel id')
+    const picture = media?.find((entry) => entry.buffer || entry.url)
+
+    if (!picture) {
+      const data = await readJson(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`, {
+        method: 'POST',
+        headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content }),
+      })
+      return { externalId: data?.id, externalUrl: data?.id ? `https://discord.com/channels/${channelId}/${data.id}` : undefined }
+    }
+
+    // Discord keeps the text beside the file in one part of the form.
+    const form = new FormData()
+    form.append('payload_json', JSON.stringify({ content }))
+    if (picture.buffer) {
+      form.append('files[0]', new Blob([picture.buffer], { type: picture.mimeType }), picture.filename)
+    } else {
+      form.append('files[0]', picture.url as string)
+    }
+
     const data = await readJson(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`, {
       method: 'POST',
-      headers: { Authorization: `Bot ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content }),
+      headers: { Authorization: `Bot ${token}` },
+      body: form,
     })
     return { externalId: data?.id, externalUrl: data?.id ? `https://discord.com/channels/${channelId}/${data.id}` : undefined }
   },
+  media: 'bytes',
   secretField: 'token',
   idField: 'channelId',
 }
@@ -337,7 +495,7 @@ const bluesky: QuickConnector = {
     })
     return [{ providerAccountId: session.did ?? handle, name: session.handle ?? handle, handle: session.handle ?? handle }]
   },
-  async publish(values, content) {
+  async publish(values, content, media) {
     const handle = requireValue(values, 'handle', 'The handle')
     const password = requireValue(values, 'password', 'The app password')
     const session = await readJson('https://bsky.social/xrpc/com.atproto.server.createSession', {
@@ -345,19 +503,50 @@ const bluesky: QuickConnector = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ identifier: handle, password }),
     })
-    const record = await readJson('https://bsky.social/xrpc/com.atproto.repo.createRecord', {
+
+    const record: Record<string, unknown> = {
+      $type: 'app.bsky.feed.post',
+      text: content,
+      createdAt: new Date().toISOString(),
+    }
+
+    const picture = media?.find((entry) => entry.buffer)
+    if (picture) {
+      // Bluesky takes the picture first and puts it into the post as a blob.
+      const blob = await readJson<{ blob?: { ref?: unknown; mimeType?: string } }>(
+        'https://bsky.social/xrpc/com.atproto.repo.uploadBlob',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': picture.mimeType, Authorization: `Bearer ${session.accessJwt}` },
+          body: picture.buffer,
+        },
+      )
+      if (!blob?.blob?.ref) throw new PublishError('Bluesky did not accept the picture', 'publish_failed')
+      record.embed = {
+        $type: 'app.bsky.embed.images',
+        images: [
+          {
+            image: { $type: 'blob', ref: blob.blob.ref, mimeType: blob.blob.mimeType ?? picture.mimeType },
+            alt: '',
+          },
+        ],
+      }
+    }
+
+    const created = await readJson('https://bsky.social/xrpc/com.atproto.repo.createRecord', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.accessJwt}` },
       body: JSON.stringify({
         repo: session.did,
         collection: 'app.bsky.feed.post',
-        record: { $type: 'app.bsky.feed.post', text: content, createdAt: new Date().toISOString() },
+        record,
       }),
     })
-    const uri = record?.uri
+    const uri = created?.uri
     const rkey = uri?.split('/').pop()
     return { externalId: uri, externalUrl: uri ? `https://bsky.app/profile/${session.handle}/post/${rkey}` : undefined }
   },
+  media: 'bytes',
   secretField: 'password',
 }
 
@@ -384,16 +573,37 @@ const mastodon: QuickConnector = {
     })
     return [{ providerAccountId: String(account.id), name: account.display_name || account.acct, handle: `@${account.acct}` }]
   },
-  async publish(values, content) {
+  async publish(values, content, media) {
     const instance = requireValue(values, 'instance', 'The instance')
     const token = requireValue(values, 'token', 'The access token')
+
+    // Mastodon takes the picture first, then the status names it.
+    const mediaIds: string[] = []
+    const picture = media?.find((entry) => entry.buffer || entry.url)
+    if (picture) {
+      const form = new FormData()
+      if (picture.buffer) {
+        form.append('file', new Blob([picture.buffer], { type: picture.mimeType }), picture.filename)
+      } else {
+        form.append('file', picture.url as string)
+      }
+      const uploaded = await readJson<{ id?: string }>(`https://${instance}/api/v2/media`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      })
+      if (!uploaded?.id) throw new PublishError('Mastodon did not accept the picture', 'publish_failed')
+      mediaIds.push(uploaded.id)
+    }
+
     const status = await readJson(`https://${instance}/api/v1/statuses`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: content }),
+      body: JSON.stringify({ status: content, ...(mediaIds.length ? { media_ids: mediaIds } : {}) }),
     })
     return { externalId: String(status.id), externalUrl: status.url }
   },
+  media: 'bytes',
   secretField: 'token',
 }
 
@@ -422,21 +632,48 @@ const wordpress: QuickConnector = {
     })
     return [{ providerAccountId: String(me.id), name: me.name || username, handle: `@${me.slug ?? username}` }]
   },
-  async publish(values, content) {
+  async publish(values, content, media) {
     const site = normaliseSite(requireValue(values, 'site', 'The site address'))
     const username = requireValue(values, 'username', 'The user name')
     const appPassword = requireValue(values, 'appPassword', 'The application password')
     const title = content.split('\n')[0].slice(0, 120)
+    const authorization = `Basic ${Buffer.from(`${username}:${appPassword}`).toString('base64')}`
+
+    // WordPress takes the picture into its own library first, and the post
+    // then names it.
+    const mediaIds: number[] = []
+    const picture = media?.find((entry) => entry.buffer)
+    if (picture?.buffer) {
+      const form = new FormData()
+      form.append('file', new Blob([picture.buffer], { type: picture.mimeType }), picture.filename)
+      const uploaded = await readJson<{ id?: number }>(`${site}/wp-json/wp/v2/media`, {
+        method: 'POST',
+        headers: {
+          Authorization: authorization,
+          'Content-Disposition': `attachment; filename="${picture.filename.replace(/"/g, '')}"`,
+        },
+        body: form,
+      })
+      if (!uploaded?.id) throw new PublishError('WordPress did not accept the picture', 'publish_failed')
+      mediaIds.push(uploaded.id)
+    }
+
     const post = await readJson(`${site}/wp-json/wp/v2/posts`, {
       method: 'POST',
       headers: {
-        Authorization: `Basic ${Buffer.from(`${username}:${appPassword}`).toString('base64')}`,
+        Authorization: authorization,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ title, content, status: 'publish' }),
+      body: JSON.stringify({
+        title,
+        content,
+        status: 'publish',
+        ...(mediaIds.length ? { media: mediaIds } : {}),
+      }),
     })
     return { externalId: String(post.id), externalUrl: post.link }
   },
+  media: 'bytes',
   secretField: 'appPassword',
 }
 
@@ -459,16 +696,24 @@ const devto: QuickConnector = {
     const me = await readJson('https://dev.to/api/users/me', { headers: { 'api-key': apiKey } })
     return [{ providerAccountId: String(me.id), name: me.name || me.username, handle: `@${me.username}` }]
   },
-  async publish(values, content) {
+  async publish(values, content, media) {
     const apiKey = requireValue(values, 'apiKey', 'The API key')
     const title = content.split('\n')[0].slice(0, 120)
+    // DEV.to takes the picture from an address, not from the file itself.
+    const picture = media?.length ? requireMediaUrl(media, 'DEV.to') : undefined
     const article = await readJson('https://dev.to/api/articles', {
       method: 'POST',
       headers: { 'api-key': apiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title, body_markdown: content, published: true }),
+      body: JSON.stringify({
+        title,
+        body_markdown: content,
+        published: true,
+        ...(picture ? { cover_image: picture, social_image: picture } : {}),
+      }),
     })
     return { externalId: String(article.id), externalUrl: article.url }
   },
+  media: 'url',
   secretField: 'apiKey',
 }
 
@@ -499,7 +744,7 @@ const lemmy: QuickConnector = {
     })
     return [{ providerAccountId: String(login.id ?? username), name: login.username ?? username, handle: `@${login.username ?? username}` }]
   },
-  async publish(values, content) {
+  async publish(values, content, media) {
     const instance = requireValue(values, 'instance', 'The instance')
     const username = requireValue(values, 'username', 'The user name')
     const password = requireValue(values, 'password', 'The password')
@@ -521,10 +766,16 @@ const lemmy: QuickConnector = {
     const post = await readJson(`https://${instance}/api/post`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${login.jwt}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ community_id: communityId, name: content.split('\n')[0].slice(0, 120), body: content }),
+      body: JSON.stringify({
+        community_id: communityId,
+        name: content.split('\n')[0].slice(0, 120),
+        body: content,
+        ...(media?.length ? { image_url: requireMediaUrl(media, 'Lemmy') } : {}),
+      }),
     })
     return { externalId: String(post.id), externalUrl: post.ap_id }
   },
+  media: 'url',
   secretField: 'password',
 }
 
@@ -555,24 +806,72 @@ const hashnode: QuickConnector = {
     if (!me) throw new PublishError('Hashnode did not return an account', 'publish_failed')
     return [{ providerAccountId: String(me.id), name: me.name || me.username, handle: `@${me.username}` }]
   },
-  async publish(values, content) {
+  async publish(values, content, media) {
     const accessToken = requireValue(values, 'accessToken', 'The personal access token')
     const publicationId = values.publicationId?.trim()
     const title = content.split('\n')[0].slice(0, 120)
+
+    // Hashnode takes the cover through three steps: ask where to put it, put
+    // the file there, and tell Hashnode it is there.
+    let coverImage: string | null = null
+    const picture = media?.find((entry) => entry.buffer)
+    if (picture) {
+      const ticket = await readJson<{
+        errors?: { message?: string }[]
+        data?: { createImageUploadURL?: { presignedPut?: { url?: string; key?: string; cdnUrl?: string } } }
+      }>('https://gql.hashnode.com/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: accessToken },
+        body: JSON.stringify({
+          query: `mutation Upload($contentType: String!) {
+            createImageUploadURL(input: { contentType: $contentType }) { presignedPut { url key cdnUrl } }
+          }`,
+          variables: { contentType: picture.mimeType },
+        }),
+      })
+      if (ticket?.errors?.length) {
+        throw new PublishError(ticket.errors[0].message ?? 'Hashnode refused the picture', 'publish_failed')
+      }
+      const presigned = ticket?.data?.createImageUploadURL?.presignedPut
+      if (!presigned?.url) throw new PublishError('Hashnode did not accept the picture', 'publish_failed')
+
+      const upload = await fetch(presigned.url, {
+        method: 'PUT',
+        headers: { 'Content-Type': picture.mimeType },
+        body: picture.buffer,
+      })
+      if (!upload.ok) throw new PublishError('Hashnode did not accept the picture', 'publish_failed')
+
+      const confirmed = await readJson<{ data?: { confirmImageUpload?: { ok?: boolean; cdnUrl?: string } } }>(
+        'https://gql.hashnode.com/',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: accessToken },
+          body: JSON.stringify({
+            query: `mutation Confirm($key: String!) { confirmImageUpload(input: { key: $key }) { ok cdnUrl } }`,
+            variables: { key: presigned.key },
+          }),
+        },
+      )
+      coverImage = confirmed?.data?.confirmImageUpload?.cdnUrl ?? presigned.cdnUrl ?? null
+      if (!coverImage) throw new PublishError('Hashnode did not accept the picture', 'publish_failed')
+    }
+
     const data = await readJson('https://gql.hashnode.com/', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: accessToken },
       body: JSON.stringify({
-        query: `mutation CreatePublication($title: String!, $content: String!, $publicationId: ID) {
-          createPublication(title: $title, contentMarkdown: $content, publicationId: $publicationId) { id slug url }
+        query: `mutation CreatePublication($title: String!, $content: String!, $publicationId: ID, $coverImage: String) {
+          createPublication(title: $title, contentMarkdown: $content, publicationId: $publicationId, coverImage: $coverImage) { id slug url }
         }`,
-        variables: { title, content, publicationId: publicationId || null },
+        variables: { title, content, publicationId: publicationId || null, coverImage },
       }),
     })
     if (data?.errors?.length) throw new PublishError(data.errors[0].message ?? 'Hashnode rejected the post', 'publish_failed')
     const publication = data?.data?.createPublication
     return { externalId: publication?.id, externalUrl: publication?.url }
   },
+  media: 'bytes',
   secretField: 'accessToken',
 }
 
@@ -617,6 +916,7 @@ const dribbble: QuickConnector = {
     })
     return { externalId: String(shot.id), externalUrl: shot.html_url }
   },
+  media: 'bytes',
   secretField: 'accessToken',
 }
 
