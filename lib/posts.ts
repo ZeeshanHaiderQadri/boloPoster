@@ -2,7 +2,7 @@ import { ApiError } from './api'
 import { publishToAccount, PublishError } from './publish'
 import { prisma } from './prisma'
 import { dispatchWebhook } from './webhooks'
-import { decodeStringArray, encodeStringArray, resourceIdSchema } from './validation'
+import { decodeStringArray, decodeStringMap, encodeStringArray, resourceIdSchema } from './validation'
 import type { Prisma } from '@prisma/client'
 import { z } from 'zod'
 
@@ -21,22 +21,6 @@ export const schedulePostSchema = z
     scheduledAt: z.string().datetime(),
   })
   .strict()
-
-/** Reads the settings of a connection, ignoring a broken value. */
-function decodeStringMap(value: string | null | undefined): Record<string, string> {
-  if (!value) return {}
-  try {
-    const parsed: unknown = JSON.parse(value)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
-    const result: Record<string, string> = {}
-    for (const [key, entry] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof entry === 'string') result[key] = entry
-    }
-    return result
-  } catch {
-    return {}
-  }
-}
 
 export const POST_STATUS = {
   DRAFT: 'DRAFT',
@@ -94,6 +78,13 @@ export interface PostDeliveryContract {
   accountId: string
   accountName: string | null
   accountHandle: string | null
+  /** The live numbers of the platform, when they were read. */
+  likes: number | null
+  comments: number | null
+  shares: number | null
+  views: number | null
+  /** When the numbers were read from the platform. */
+  engagementAt: string | null
 }
 
 export interface PostContract {
@@ -130,6 +121,11 @@ export function toPostContract(post: PostWithDeliveries): PostContract {
       accountId: delivery.socialAccount.id,
       accountName: delivery.socialAccount.accountName,
       accountHandle: delivery.socialAccount.accountHandle,
+      likes: delivery.likes,
+      comments: delivery.comments,
+      shares: delivery.shares,
+      views: delivery.views,
+      engagementAt: delivery.engagementAt ? delivery.engagementAt.toISOString() : null,
     })),
   }
 }

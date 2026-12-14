@@ -10,6 +10,7 @@
  *   bolo create --text "Launch day" --accounts abc123 --schedule 2026-01-31T09:00:00Z
  *   bolo publish <post-id>
  *   bolo schedule <post-id> 2026-01-31T09:00:00Z
+ *   bolo engagement [post-id]
  *   bolo mcp
  */
 const BASE_URL = (
@@ -73,6 +74,7 @@ async function main() {
           '  create --text T --accounts IDS [--media URL] [--schedule ISO]',
           '  publish <post-id>              publish a post now',
           '  schedule <post-id> <ISO>       schedule a post',
+          '  engagement [post-id]           read the live numbers of the platforms',
           '  agents                         list connected agents',
           '  mcp                            print the MCP server command',
         ].join('\n'),
@@ -134,6 +136,15 @@ async function main() {
         body: JSON.stringify({ scheduledAt: new Date(when).toISOString() }),
       })
       print(payload.post)
+      return
+    }
+
+    case 'engagement': {
+      const postId = rest[0]
+      const payload = postId
+        ? await request(`/api/posts/${postId}/engagement`, { method: 'POST' })
+        : await request('/api/engagement', { method: 'POST' })
+      print(payload)
       return
     }
 
