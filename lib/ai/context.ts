@@ -1,4 +1,4 @@
-import { listAiEndpoints } from './endpoints'
+import { listAiEndpoints, probeMissingImageRoutes } from './endpoints'
 import { readLocalSettings } from '../local-settings'
 import type { WorkspaceUser } from '../workspace'
 import type { ProviderContext } from './providers'
@@ -20,6 +20,9 @@ export async function getProviderContext(user: WorkspaceUser): Promise<ProviderC
   let endpoints: Awaited<ReturnType<typeof listAiEndpoints>> = []
   try {
     endpoints = await listAiEndpoints(user.id)
+    // An endpoint that was connected before the app knew about pictures is
+    // asked once whether it can draw.
+    endpoints = await probeMissingImageRoutes(endpoints)
   } catch {
     endpoints = []
   }
@@ -37,6 +40,8 @@ export async function getProviderContext(user: WorkspaceUser): Promise<ProviderC
         baseUrl: endpoint.baseUrl,
         apiKey: endpoint.apiKey,
         models: endpoint.models,
+        imageModels: endpoint.imageModels,
+        imageRoute: endpoint.imageRoute,
       })),
   }
 }

@@ -1,4 +1,5 @@
 import { ApiError } from '../api'
+import { looksLikeImageModel, looksLikeRouterModel } from './capabilities'
 import { buildModelId, PROVIDER_LABELS, type AiModel, type AiProviderId, type AiProviderStatus } from './models'
 
 const REQUEST_TIMEOUT_MS = 120_000
@@ -15,6 +16,10 @@ export interface ProviderContext {
     baseUrl: string
     apiKey: string | null
     models: string[]
+    /** The models of this endpoint that make pictures. */
+    imageModels: string[]
+    /** Whether the endpoint has a route for pictures. */
+    imageRoute: boolean | null
   }[]
 }
 
@@ -110,12 +115,19 @@ export async function listAiModels(context: ProviderContext): Promise<{
 
   for (const endpoint of context.endpoints ?? []) {
     for (const model of endpoint.models) {
+      // A router serves many models and does not always say which of them
+      // draw. What it said comes first, the name has the last word.
+      const said = endpoint.imageModels?.includes(model) ?? false
+      const byName = looksLikeImageModel(model)
+      const draws = said || byName || (endpoint.imageRoute === true && looksLikeRouterModel(model))
+
       models.push({
         id: buildModelId('custom', `${endpoint.id}:${model}`),
         provider: 'custom',
         model: `${endpoint.id}:${model}`,
         label: `${endpoint.name} · ${model}`,
-        type: 'text',
+        type: byName ? 'image' : 'text',
+        ...(draws && !byName ? { draws: true } : {}),
       })
     }
     providers.push({

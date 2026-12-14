@@ -10,6 +10,13 @@ export interface AiModel {
   model: string
   label: string
   type: AiModelType
+  /**
+   * Whether the model can also draw.
+   *
+   * A model that lets the endpoint pick for itself is a text model and a
+   * picture maker at the same time, so this is told apart from the type.
+   */
+  draws?: boolean
 }
 
 export interface AiProviderStatus {

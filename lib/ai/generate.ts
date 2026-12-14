@@ -184,13 +184,109 @@ export async function generateText(options: TextGenerationOptions): Promise<stri
 }
 
 /** Writes an image with a model. Only the providers that can do it are wired. */
+/**
+ * Splits the model of a custom endpoint into the endpoint and the model.
+ *
+ * The model part may itself hold colons, so only the first one separates the
+ * endpoint from the model.
+ */
+export function parseCustomModel(model: string): { endpointId: string; model: string } | null {
+  const separator = model.indexOf(':')
+  if (separator <= 0 || separator >= model.length - 1) return null
+  return { endpointId: model.slice(0, separator), model: model.slice(separator + 1) }
+}
+
+/** The endpoint a custom model belongs to. */
+function findEndpoint(context: ProviderContext, endpointId: string) {
+  return (context.endpoints ?? []).find((endpoint) => endpoint.id === endpointId)
+}
+
+/**
+ * Reads a picture out of an answer, whatever shape the endpoint used.
+ */
+function readPicture(payload: any): GeneratedImage | null {
+  const first = payload?.data?.[0]
+  if (first) {
+    if (typeof first.b64_json === 'string') {
+      return { data: first.b64_json, mimeType: 'image/png' }
+    }
+    if (typeof first.url === 'string') {
+      return { url: first.url, mimeType: 'image/png' }
+    }
+  }
+
+  // Routers that serve the Gemini picture models answer a chat with the
+  // picture inside the message.
+  const images = payload?.choices?.[0]?.message?.images
+  if (Array.isArray(images) && images.length) {
+    const source = images[0]?.image_url
+    if (typeof source === 'string' && source.startsWith('data:')) {
+      const [header, data] = source.split(',')
+      const mimeType = /data:([^;]+)/.exec(header)?.[1] ?? 'image/png'
+      return { data, mimeType }
+    }
+    if (typeof source === 'string') {
+      return { url: source, mimeType: 'image/png' }
+    }
+  }
+
+  return null
+}
+
+/**
+ * Draws a picture with a model.
+ *
+ * OpenAI has its own route for pictures. A router is asked for one first and
+ * is asked for a chat when it does not know the route, because the Gemini
+ * picture models answer a chat with a picture inside it.
+ */
 export async function generateImage(options: ImageGenerationOptions): Promise<GeneratedImage> {
   const parsed = parseModelId(options.modelId)
   if (!parsed) throw new ApiError('Unknown model', 400)
 
+  const prompt = options.prompt.trim()
+  if (!prompt) throw new ApiError('The prompt is empty', 400)
+
+  if (parsed.provider === 'custom') {
+    const parts = parseCustomModel(parsed.model)
+    if (!parts) throw new ApiError('Unknown model', 400)
+    const endpoint = findEndpoint(options.context, parts.endpointId)
+    if (!endpoint) throw new ApiError('The endpoint of this model is not connected', 400)
+
+    const base = endpoint.baseUrl.replace(/\/$/, '')
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    if (endpoint.apiKey) headers.Authorization = `Bearer ${endpoint.apiKey}`
+
+    try {
+      const payload = await postJson(
+        `${base}/images/generations`,
+        { model: parts.model, prompt, n: 1, size: '1024x1024' },
+        headers,
+      )
+      const picture = readPicture(payload)
+      if (picture) return picture
+    } catch (error) {
+      // The endpoint may not know the route. The chat route is tried next.
+      if (!(error instanceof ApiError)) throw error
+    }
+
+    const payload = await postJson(
+      `${base}/chat/completions`,
+      {
+        model: parts.model,
+        messages: [{ role: 'user', content: prompt }],
+        modalities: ['image', 'text'],
+      },
+      headers,
+    )
+    const picture = readPicture(payload)
+    if (!picture) throw new ApiError('The model returned no picture', 502)
+    return picture
+  }
+
   if (parsed.provider !== 'openai') {
     throw new ApiError(
-      `Image generation with ${parsed.provider} is not wired yet. Use an OpenAI image model.`,
+      `Image generation with ${parsed.provider} is not wired yet. Use an OpenAI image model or an endpoint that serves one.`,
       400,
     )
   }
@@ -201,15 +297,9 @@ export async function generateImage(options: ImageGenerationOptions): Promise<Ge
     { Authorization: `Bearer ${options.context.openaiApiKey}` },
   )
 
-  const first = data?.data?.[0]
-  if (!first) throw new ApiError('The model returned no image', 502)
-  if (typeof first.url === 'string') {
-    return { url: first.url, mimeType: 'image/png' }
-  }
-  if (typeof first.b64_json === 'string') {
-    return { data: first.b64_json, mimeType: 'image/png' }
-  }
-  throw new ApiError('The model returned no image', 502)
+  const picture = readPicture(data)
+  if (!picture) throw new ApiError('The model returned no picture', 502)
+  return picture
 }
 
 export function providerLabel(provider: AiProviderId): string {
